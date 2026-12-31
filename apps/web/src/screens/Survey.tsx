@@ -62,7 +62,7 @@ export function Survey({ tripId }: { tripId: string }) {
     <>
       <header className="stack">
         <h1 className="title">Ваши пожелания</h1>
-        <p className="subtitle">4 коротких вопроса. Остальные не увидят ваши ответы — только общий подбор.</p>
+        <p className="subtitle">3 коротких вопроса. Остальные не увидят ваши ответы — только общий подбор.</p>
       </header>
 
       <section>

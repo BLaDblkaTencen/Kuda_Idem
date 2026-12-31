@@ -137,7 +137,7 @@ function Collecting({ trip, setTrip }: StepProps) {
       {trip.isOrganizer && (
         <div className="card accent">
           <h2 className="place-name">Позовите друзей</h2>
-          <p className="muted">Отправьте приглашение в общий чат — каждый ответит на 4 вопроса.</p>
+          <p className="muted">Отправьте приглашение в общий чат — каждый ответит на 3 вопроса.</p>
           <button className="btn secondary" onClick={() => void share(trip, 'invite')}>
             Отправить в чат
           </button>
@@ -177,7 +177,7 @@ function Collecting({ trip, setTrip }: StepProps) {
             </div>
           ) : (
             <>
-              <p>Ответьте на 4 коротких вопроса.</p>
+              <p>Ответьте на 3 коротких вопроса.</p>
               <button className="btn secondary" onClick={() => navigate({ name: 'survey', id: trip.id })}>
                 Заполнить анкету
               </button>

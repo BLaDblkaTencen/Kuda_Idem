@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { BOT_COMMANDS, BOT_DESCRIPTION, BOT_NAME, BOT_SHORT_DESCRIPTION } from './bot-profile.js';
+import { BOT_COMMANDS, BOT_DESCRIPTION, BOT_NAME, BOT_SHORT_DESCRIPTION, HELP_TEXT } from './bot-profile.js';
+
+it('профиль и помощь описывают три вопроса и отдельные ограничения', () => {
+  expect(BOT_SHORT_DESCRIPTION).toContain('3 вопроса');
+  for (const text of [BOT_DESCRIPTION, HELP_TEXT]) {
+    expect(text).toContain('3 коротких вопроса о бюджете, настроении и удобных районах');
+    expect(text).toContain('Если есть ограничения, укажите их отдельно');
+  }
+});
 
 // Лимиты Telegram Bot API: иначе setMy* вернёт ошибку при запуске бота.
 describe('профиль бота укладывается в лимиты Telegram', () => {

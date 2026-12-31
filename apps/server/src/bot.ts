@@ -52,7 +52,7 @@ function registerHandlers(bot: Bot): void {
     const url = tripId ? `${config.WEB_APP_URL}#/trip/${tripId}` : config.WEB_APP_URL;
     const send = () =>
       ctx.reply(
-        tripId ? 'Вас позвали на вылазку — ответьте на 4 вопроса.' : 'Соберите друзей и за пару минут выберите, куда пойти.',
+        tripId ? 'Вас позвали на вылазку — ответьте на 3 вопроса.' : 'Соберите друзей и за пару минут выберите, куда пойти.',
         { reply_markup: new InlineKeyboard().webApp(tripId ? 'Открыть вылазку' : 'Собрать вылазку', url) },
       );
     if (ctx.chat.type === 'private' && ctx.from) await sendPrompt(ctx.api, { id: ctx.from.id, firstName: ctx.from.first_name }, send);

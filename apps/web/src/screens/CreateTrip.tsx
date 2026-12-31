@@ -1,3 +1,4 @@
+import { isPast, toStartsAt, tripSchedule } from '../trip-time';
 import { useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { useShare } from '../share';
@@ -5,43 +6,12 @@ import { haptic } from '../telegram';
 import { BottomBar, navigate, useSingleFlight } from '../ui';
 
 const QUICK_TIMES = ['18:00', '19:00', '20:00', '21:00', '22:00'];
-const DAYS_AHEAD = 7;
-const MIN_LEAD_MS = 15 * 60_000; // встречу нельзя назначить «через 5 минут»
-
-// Даты и время считаем по Севастополю, где бы ни находился телефон.
-const cityDateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit' });
-const cityHourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Moscow', hour: '2-digit', hourCycle: 'h23' });
-// Дата дня (без времени) хранится как полночь UTC — так день недели не «съезжает» из-за часового пояса.
-const weekdayShort = new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', weekday: 'short' });
 const dateLong = new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
-
-type Day = { iso: string; weekday: string; date: number };
-
-function cityDays(): Day[] {
-  const base = Date.parse(`${cityDateFmt.format(new Date())}T00:00:00Z`);
-  return Array.from({ length: DAYS_AHEAD }, (_, i) => {
-    const d = new Date(base + i * 86_400_000);
-    const weekday = weekdayShort.format(d).replace('.', '');
-    return { iso: d.toISOString().slice(0, 10), weekday: weekday.charAt(0).toUpperCase() + weekday.slice(1), date: d.getUTCDate() };
-  });
-}
-
-const toStartsAt = (day: string, time: string) => `${day}T${time}:00+03:00`;
-const isPast = (day: string, time: string) => Date.parse(toStartsAt(day, time)) < Date.now() + MIN_LEAD_MS;
 
 /** «Пятница, 20 ноября» */
 function dayLabel(iso: string): string {
   const s = dateLong.format(new Date(`${iso}T00:00:00Z`));
   return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-/** Время по умолчанию: 19:00, а если уже поздно — ближайший целый час. */
-function defaultWhen(days: Day[]): { day: string; time: string } {
-  const today = days[0]!.iso;
-  if (!isPast(today, '19:00')) return { day: today, time: '19:00' };
-  const nextHour = Number(cityHourFmt.format(new Date(Date.now() + MIN_LEAD_MS))) + 1;
-  if (nextHour <= 23) return { day: today, time: `${String(nextHour).padStart(2, '0')}:00` };
-  return { day: days[1]!.iso, time: '19:00' };
 }
 
 /** Только цифры, не больше двух. Если в заполненное поле дописали цифру — начинаем заново с неё. */
@@ -52,8 +22,7 @@ const digits = (s: string) => {
 const pad = (v: string) => (v.length === 1 ? `0${v}` : v);
 
 export function CreateTrip() {
-  const days = useMemo(cityDays, []);
-  const initial = useMemo(() => defaultWhen(days), [days]);
+  const { days, initial } = useMemo(tripSchedule, []);
   const [day, setDay] = useState(initial.day);
   const [hh, setHh] = useState(initial.time.slice(0, 2));
   const [mm, setMm] = useState(initial.time.slice(3));
