@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { votingSummary } from '../voting';
 import { api, ApiError } from '../api';
 import { haptic, openExternal } from '../telegram';
 import { useShare } from '../share';
@@ -11,18 +12,34 @@ const POLL_MS = 10_000;
 
 /** Загружает вылазку и обновляет её, пока друзья отвечают и голосуют. */
 function useTrip(id: string) {
-  const [trip, setTrip] = useState<TripData | null>(null);
+  const [trip, updateTrip] = useState<TripData | null>(null);
   const [error, setError] = useState<{ message: string; notFound: boolean } | null>(null);
+  // Запоздалый ответ фонового опроса не должен возвращать старые голоса.
+  const pending = useRef<Promise<TripData> | null>(null);
+  const setTrip = useCallback((next: TripData) => {
+    pending.current = null;
+    updateTrip(next);
+    setError(null);
+  }, []);
 
   const reload = useCallback(async () => {
+    const request = api.getTrip(id);
+    pending.current = request;
     try {
-      setTrip(await api.getTrip(id));
+      const next = await request;
+      if (request !== pending.current) return null;
+      updateTrip(next);
       setError(null);
+      return next;
     } catch (e) {
+      if (request !== pending.current) return null;
       setError({
         message: e instanceof ApiError ? e.message : 'Не удалось загрузить вылазку',
         notFound: e instanceof ApiError && e.code === 'not_found',
       });
+      return null;
+    } finally {
+      if (pending.current === request) pending.current = null;
     }
   }, [id]);
 
@@ -33,7 +50,7 @@ function useTrip(id: string) {
   useEffect(() => {
     if (trip?.status === 'decided' || error?.notFound) return; // дальше ничего не изменится
     const t = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void reload();
+      if (!pending.current && document.visibilityState === 'visible') void reload();
     }, POLL_MS);
     return () => window.clearInterval(t);
   }, [reload, trip?.status, error?.notFound]);
@@ -81,7 +98,9 @@ export function Trip({ tripId }: { tripId: string }) {
         </header>
       )}
       {trip.status === 'collecting' && <Collecting trip={trip} setTrip={setTrip} />}
-      {trip.status === 'voting' && <Voting trip={trip} setTrip={setTrip} />}
+      {trip.status === 'voting' && (
+        <Voting key={trip.round} trip={trip} setTrip={setTrip} reload={reload} />
+      )}
       {trip.status === 'decided' && <Decided trip={trip} />}
     </>
   );
@@ -190,22 +209,38 @@ function Collecting({ trip, setTrip }: StepProps) {
 
 // ---------- 2. Голосование ----------
 
-function Voting({ trip, setTrip }: StepProps) {
+function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<TripData | null> }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
-  const [tieLeaders, setTieLeaders] = useState<number[] | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const { voted, people, tie } = votingSummary(trip.participants, trip.suggestions);
+  const tieLeaders = choosing ? tie : null;
+  const hasTie = tie !== null;
+  useEffect(() => {
+    if (choosing && !hasTie) setChoosing(false);
+  }, [hasTie, choosing]);
 
   const once = useSingleFlight();
   const run = (key: string, action: () => Promise<TripData>) => once(async () => {
     setBusy(key);
     try {
       setTrip(await action());
-      setTieLeaders(null);
+      setChoosing(false);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'tie') {
-        setTieLeaders((e.data.leaders as number[]) ?? []);
-        toast('Ничья — выберите место сами');
+        const latest = await reload();
+        if (!latest) {
+          toast('Не удалось обновить голоса. Попробуйте ещё раз');
+        } else if (latest.status === 'voting' && latest.round === trip.round &&
+          votingSummary(latest.participants, latest.suggestions).tie) {
+          setChoosing(true);
+          toast(e.message);
+        }
       } else {
+        if (e instanceof ApiError && (e.code === 'bad_place' || e.code === 'round_changed')) {
+          setChoosing(false);
+          await reload();
+        }
         haptic.error();
         toast(e instanceof ApiError ? e.message : 'Что-то пошло не так');
       }
@@ -213,9 +248,6 @@ function Voting({ trip, setTrip }: StepProps) {
       setBusy(null);
     }
   });
-
-  const voted = trip.suggestions.reduce((n, s) => n + s.voters.length, 0);
-  const people = Math.max(trip.participants.length, voted);
 
   return (
     <>
