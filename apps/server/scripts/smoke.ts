@@ -44,15 +44,16 @@ trip = await call(dima, 'PUT', `/api/trips/${trip.id}/answer`, { budget: null, m
 console.log(`   ответили: ${trip.participants.map((p: any) => p.firstName).join(', ')}`);
 
 step('4–5. Маша запускает подбор');
-trip = await call(masha, 'POST', `/api/trips/${trip.id}/suggest`);
+trip = await call(masha, 'POST', `/api/trips/${trip.id}/suggest`, { round: trip.round });
 for (const s of trip.suggestions) console.log(`   ${s.place.icon} ${s.place.title} — ${s.place.tags.join(' · ')}`);
 
 step('5. «Другие варианты» двойным нажатием — оба запроса без ошибки');
 const [r1, r2] = await Promise.all([
-  call(masha, 'POST', `/api/trips/${trip.id}/suggest`),
-  call(masha, 'POST', `/api/trips/${trip.id}/suggest`),
+  call(masha, 'POST', `/api/trips/${trip.id}/suggest`, { round: trip.round }),
+  call(masha, 'POST', `/api/trips/${trip.id}/suggest`, { round: trip.round }),
 ]);
-trip = r2.round >= r1.round ? r2 : r1;
+if (r1.round !== trip.round + 1 || r2.round !== r1.round) throw new Error('Двойное нажатие пропустило раунд');
+trip = r2;
 console.log(`   раунды ответов: ${r1.round} и ${r2.round}`);
 for (const s of trip.suggestions) console.log(`   ${s.place.icon} ${s.place.title} — ${s.place.tags.join(' · ')}`);
 
@@ -64,7 +65,7 @@ trip = await call(dima, 'POST', `/api/trips/${trip.id}/vote`, { placeId: b });
 for (const s of trip.suggestions) console.log(`   ${s.voters.length} гол. — ${s.place.title}`);
 
 step('Проверка прав: Петя не может завершить голосование');
-const refused = await call(petya, 'POST', `/api/trips/${trip.id}/finish`).then(
+const refused = await call(petya, 'POST', `/api/trips/${trip.id}/finish`, { round: trip.round }).then(
   () => false,
   (e: Error) => e.message.includes('→ 403'),
 );
@@ -73,8 +74,8 @@ console.log('   ок: отказано (403)');
 
 step('7. Маша завершает голосование (двойным нажатием)');
 const [f1, f2] = await Promise.all([
-  call(masha, 'POST', `/api/trips/${trip.id}/finish`),
-  call(masha, 'POST', `/api/trips/${trip.id}/finish`),
+  call(masha, 'POST', `/api/trips/${trip.id}/finish`, { round: trip.round }),
+  call(masha, 'POST', `/api/trips/${trip.id}/finish`, { round: trip.round }),
 ]);
 if (f1.chosenPlace?.id !== f2.chosenPlace?.id) throw new Error('двойное завершение дало разные итоги');
 trip = f1;

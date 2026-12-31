@@ -107,7 +107,7 @@ apps/server/src/
   db/seed-places.ts       вымышленные тестовые места
   db/migrations.generated.ts  миграции, встроенные в код для Cloudflare (обновляет npm run db:generate)
   db/node.ts              подключение для Node.js: PGlite или PostgreSQL, миграции из файлов
-  db/worker.ts            подключение для Cloudflare: Neon по HTTP, встроенные миграции
+  db/worker.ts            подключение для Cloudflare: Neon по HTTP, транзакции через WebSocket, встроенные миграции
   routes/trips.ts         API вылазки: создать, анкета, подбор, голосование, итог, «поделиться», рассылка карточек
   routes/places.ts        каталог мест; placeCard — карточка места для экранов (значок, метки, «идём в/на…»)
   http/auth.ts            вход: подпись Telegram initData или заголовки разработки с localhost
@@ -174,9 +174,9 @@ apps/web/src/
 | POST | `/api/trips` | организатор | Создать вылазку `{ startsAt }`: не раньше чем 5 минут назад и не дальше чем через 30 дней |
 | GET | `/api/trips/:id` | все | Экран вылазки: участники, варианты, кто за что голосовал |
 | PUT | `/api/trips/:id/answer` | участник | Анкета `{ budget, moods, districts, constraints }` (`districts: []` — любой район) |
-| POST | `/api/trips/:id/suggest` | организатор | Подобрать 5 мест (повторно — «другие варианты») |
+| POST | `/api/trips/:id/suggest` | организатор | Подобрать 5 мест (повторно — «другие варианты»), `{ round }` — раунд на экране |
 | POST | `/api/trips/:id/vote` | участник | Голос `{ placeId }` |
-| POST | `/api/trips/:id/finish` | организатор | Завершить голосование (при ничьей — `{ placeId }`), разослать карточки |
+| POST | `/api/trips/:id/finish` | организатор | Завершить голосование `{ round }` (при ничьей — `{ round, placeId }`), разослать карточки |
 | POST | `/api/trips/:id/share/invite` | все | Приглашение для отправки в чат |
 | POST | `/api/trips/:id/share/result` | все | Итог для отправки в чат |
 | POST | `/api/trips/:id/events` | все | Событие для аналитики, которое знает только экран (`{ name: "route_opened" }` — открыли маршрут) |

@@ -79,10 +79,10 @@ export const api = {
   createTrip: (startsAt: string) => request<Trip>('POST', '/api/trips', { startsAt }),
   getTrip: (id: string) => request<Trip>('GET', `/api/trips/${id}`),
   answer: (id: string, answer: Answer) => request<Trip>('PUT', `/api/trips/${id}/answer`, answer),
-  suggest: (id: string) => request<Trip>('POST', `/api/trips/${id}/suggest`),
+  suggest: (id: string, round: number) => request<Trip>('POST', `/api/trips/${id}/suggest`, { round }),
   vote: (id: string, placeId: number) => request<Trip>('POST', `/api/trips/${id}/vote`, { placeId }),
-  finish: (id: string, placeId?: number) =>
-    request<Trip>('POST', `/api/trips/${id}/finish`, placeId === undefined ? {} : { placeId }),
+  finish: (id: string, round: number, placeId?: number) =>
+    request<Trip>('POST', `/api/trips/${id}/finish`, { round, placeId }),
   shareInvite: (id: string) => request<{ preparedMessageId: string | null }>('POST', `/api/trips/${id}/share/invite`),
   shareResult: (id: string) => request<{ preparedMessageId: string | null }>('POST', `/api/trips/${id}/share/result`),
   event: (id: string, name: 'route_opened') => request<void>('POST', `/api/trips/${id}/events`, { name }),

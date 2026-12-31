@@ -1,7 +1,8 @@
-// Подключение к базе для Cloudflare Workers: Neon по HTTP (каждый запрос — отдельный fetch,
-// без постоянного соединения, что и нужно в Workers).
+// Обычные запросы идут через HTTP. Для транзакции с чтением промежуточных
+// результатов открываем отдельный WebSocket только на время операции.
 
-import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
+import { Client, neon, type NeonQueryFunction } from '@neondatabase/serverless';
+import { drizzle as drizzleWs } from 'drizzle-orm/neon-serverless';
 import { drizzle } from 'drizzle-orm/neon-http';
 import * as schema from './schema.js';
 import { setDb, type Db } from './client.js';
@@ -9,7 +10,16 @@ import { MIGRATIONS } from './migrations.generated.js';
 
 export function connectWorkerDb(url: string): NeonQueryFunction<false, false> {
   const sql = neon(url);
-  setDb(drizzle(sql, { schema }) as unknown as Db);
+  setDb(drizzle(sql, { schema }) as unknown as Db, undefined, async (work) => {
+    const client = new Client(url);
+    try {
+      await client.connect();
+      const connection = drizzleWs(client, { schema }) as unknown as Db;
+      return await connection.transaction(work);
+    } finally {
+      await client.end();
+    }
+  });
   return sql;
 }
 

@@ -103,7 +103,7 @@ function Collecting({ trip, setTrip }: StepProps) {
   const suggest = () => once(async () => {
     setBusy(true);
     try {
-      setTrip(await api.suggest(trip.id));
+      setTrip(await api.suggest(trip.id, trip.round));
       haptic.success();
     } catch (e) {
       haptic.error();
@@ -269,7 +269,7 @@ function Voting({ trip, setTrip }: StepProps) {
                 </button>
                 {tieLeaders ? (
                   isLeaderInTie && (
-                    <button className="pill on" disabled={!!busy} onClick={() => void run(`pick${place.id}`, () => api.finish(trip.id, place.id))}>
+                    <button className="pill on" disabled={!!busy} onClick={() => void run(`pick${place.id}`, () => api.finish(trip.id, trip.round, place.id))}>
                       Идём сюда
                     </button>
                   )
@@ -293,7 +293,7 @@ function Voting({ trip, setTrip }: StepProps) {
       })}
 
       {trip.isOrganizer && !tieLeaders && (
-        <button className="link-btn center" disabled={!!busy} onClick={() => void run('more', () => api.suggest(trip.id))}>
+        <button className="link-btn center" disabled={!!busy} onClick={() => void run('more', () => api.suggest(trip.id, trip.round))}>
           {busy === 'more' ? 'Ищем…' : 'Другие варианты'}
         </button>
       )}
@@ -301,7 +301,7 @@ function Voting({ trip, setTrip }: StepProps) {
       {trip.isOrganizer ? (
         !tieLeaders && (
           <BottomBar hint={voted === 0 ? 'Пока никто не проголосовал — выбор будет за вами' : undefined}>
-            <button className="btn" disabled={!!busy} onClick={() => void run('finish', () => api.finish(trip.id))}>
+            <button className="btn" disabled={!!busy} onClick={() => void run('finish', () => api.finish(trip.id, trip.round))}>
               {busy === 'finish' ? 'Подводим итог…' : 'Завершить голосование'}
             </button>
           </BottomBar>

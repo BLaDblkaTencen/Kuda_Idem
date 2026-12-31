@@ -1,8 +1,8 @@
 import { Hono, type Context } from 'hono';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, gt } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { db } from '../db/client.js';
+import { db, transaction, type Tx } from '../db/client.js';
 import { places, trips, tripAnswers, tripSuggestions, users, votes, type Place, type Trip } from '../db/schema.js';
 import {
   BUDGET_OPTIONS,
@@ -44,7 +44,8 @@ const answerBody = z.object({
 });
 
 const voteBody = z.object({ placeId: z.number().int().positive() });
-const finishBody = z.object({ placeId: z.number().int().positive().optional() });
+const roundBody = z.object({ round: z.number().int().nonnegative().optional() });
+const finishBody = roundBody.extend({ placeId: z.number().int().positive().optional() });
 const eventBody = z.object({ name: z.enum(['route_opened']) });
 const tripId = z.string().min(1).max(32).regex(/^[\w-]+$/);
 
@@ -61,8 +62,18 @@ async function loadTrip(id: string): Promise<Trip | undefined> {
   return db.query.trips.findFirst({ where: eq(trips.id, id) });
 }
 
-async function currentSuggestions(trip: Trip) {
-  return db
+// Все четыре изменения вылазки сначала блокируют одну и ту же строку.
+// После ожидания читаем актуальные ответы и голоса внутри этой же транзакции.
+async function withLockedTrip<T>(id: string, work: (tx: Tx, trip: Trip) => Promise<T>) {
+  if (!tripId.safeParse(id).success) return undefined;
+  return transaction(async (tx) => {
+    const [trip] = await tx.select().from(trips).where(eq(trips.id, id)).for('update');
+    return trip ? work(tx, trip) : undefined;
+  });
+}
+
+async function currentSuggestions(trip: Trip, connection: Pick<Tx, 'select'> = db) {
+  return connection
     .select({ suggestion: tripSuggestions, place: places })
     .from(tripSuggestions)
     .innerJoin(places, eq(places.id, tripSuggestions.placeId))
@@ -70,8 +81,8 @@ async function currentSuggestions(trip: Trip) {
     .orderBy(tripSuggestions.rank);
 }
 
-async function voteTally(tripId: string): Promise<Map<number, number>> {
-  const rows = await db.select().from(votes).where(eq(votes.tripId, tripId));
+async function voteTally(tx: Tx, tripId: string): Promise<Map<number, number>> {
+  const rows = await tx.select().from(votes).where(eq(votes.tripId, tripId));
   const tally = new Map<number, number>();
   for (const v of rows) tally.set(v.placeId, (tally.get(v.placeId) ?? 0) + 1);
   return tally;
@@ -155,78 +166,81 @@ tripRoutes.put('/:id/answer', async (c) => {
   const id = c.req.param('id');
   const body = await parseBody(c, answerBody);
   if (!body) return fail(c, 400, 'bad_request', 'Проверьте ответы анкеты');
-  const trip = await loadTrip(id);
-  if (!trip) return fail(c, 404, 'not_found', 'Вылазка не найдена');
-  if (trip.status !== 'collecting') {
-    return fail(c, 409, 'closed', 'Подбор уже запущен — теперь можно только голосовать');
-  }
-  const { district, districts, ...rest } = body;
-  const values = {
-    ...rest,
-    districts: [...new Set(districts ?? (district ? [district] : []))],
-    updatedAt: new Date(),
-  };
-  await db
-    .insert(tripAnswers)
-    .values({ tripId: id, userId: user.id, ...values })
-    .onConflictDoUpdate({ target: [tripAnswers.tripId, tripAnswers.userId], set: values });
-  await track('answer_submitted', { userId: user.id, tripId: id, props: { ...rest, districts: values.districts } });
-  return c.json(await tripView(trip, user.id));
+  const result = await withLockedTrip(id, async (tx, trip) => {
+    if (trip.status !== 'collecting') {
+      return { error: fail(c, 409, 'closed', 'Подбор уже запущен — теперь можно только голосовать') };
+    }
+    const { district, districts, ...rest } = body;
+    const values = {
+      ...rest,
+      districts: [...new Set(districts ?? (district ? [district] : []))],
+      updatedAt: new Date(),
+    };
+    await tx
+      .insert(tripAnswers)
+      .values({ tripId: id, userId: user.id, ...values })
+      .onConflictDoUpdate({ target: [tripAnswers.tripId, tripAnswers.userId], set: values });
+    return { trip, values };
+  });
+  if (!result) return fail(c, 404, 'not_found', 'Вылазка не найдена');
+  if (result.error) return result.error;
+  const { updatedAt, ...props } = result.values;
+  await track('answer_submitted', { userId: user.id, tripId: id, props });
+  return c.json(await tripView(result.trip, user.id));
 });
 
 // 4–5. Организатор запускает подбор (повторный вызов = «другие варианты»).
 tripRoutes.post('/:id/suggest', async (c) => {
   const user = c.get('user');
   const id = c.req.param('id');
-  const trip = await loadTrip(id);
-  if (!trip) return fail(c, 404, 'not_found', 'Вылазка не найдена');
-  if (trip.organizerId !== user.id) return fail(c, 403, 'forbidden', 'Подбор запускает организатор');
-  if (trip.status === 'decided') return fail(c, 409, 'decided', 'Место уже выбрано');
+  const body = await parseBody(c, roundBody);
+  if (!body) return fail(c, 400, 'bad_request', 'Некорректный запрос');
+  // Старые клиенты не присылают номер раунда с экрана.
+  const expected = body.round ?? (await loadTrip(id))?.round;
+  const result = await withLockedTrip(id, async (tx, trip) => {
+    if (trip.organizerId !== user.id) return { error: fail(c, 403, 'forbidden', 'Подбор запускает организатор') };
+    if (trip.status === 'decided') return { error: fail(c, 409, 'decided', 'Место уже выбрано') };
 
-  const answers = await db.select().from(tripAnswers).where(eq(tripAnswers.tripId, id));
-  if (answers.length === 0) return fail(c, 409, 'no_answers', 'Сначала заполните анкету');
+    if (expected !== trip.round) return { trip };
 
-  const shown = await db
-    .select({ placeId: tripSuggestions.placeId })
-    .from(tripSuggestions)
-    .where(eq(tripSuggestions.tripId, id));
-  const allPlaces = await db.select().from(places).where(eq(places.isActive, true));
-  const results = matchPlaces({
-    places: allPlaces,
-    answers,
-    startsAt: trip.startsAt,
-    excludePlaceIds: shown.map((s) => s.placeId),
+    const answers = await tx.select().from(tripAnswers).where(eq(tripAnswers.tripId, id));
+    if (answers.length === 0) return { error: fail(c, 409, 'no_answers', 'Сначала заполните анкету') };
+
+    // Убираем незавершённые подборки, оставшиеся после сбоя старой версии.
+    await tx.delete(tripSuggestions).where(and(eq(tripSuggestions.tripId, id), gt(tripSuggestions.round, trip.round)));
+    const shown = await tx
+      .select({ placeId: tripSuggestions.placeId })
+      .from(tripSuggestions)
+      .where(eq(tripSuggestions.tripId, id));
+    const allPlaces = await tx.select().from(places).where(eq(places.isActive, true));
+    const results = matchPlaces({
+      places: allPlaces,
+      answers,
+      startsAt: trip.startsAt,
+      excludePlaceIds: shown.map((s) => s.placeId),
+    });
+    if (results.length === 0) {
+      return { error: fail(c, 409, 'nothing_left', 'Подходящих мест больше нет — попробуйте изменить время') };
+    }
+
+    const round = trip.round + 1;
+    await tx.insert(tripSuggestions).values(
+      results.map((r, rank) => ({ tripId: id, placeId: r.placeId, round, rank, explanation: r.explanation })),
+    );
+    await tx.delete(votes).where(eq(votes.tripId, id));
+    const [updated] = await tx.update(trips).set({ round, status: 'voting' }).where(eq(trips.id, id)).returning();
+    return { trip: updated!, results, answerCount: answers.length };
   });
-  if (results.length === 0) {
-    return fail(c, 409, 'nothing_left', 'Подходящих мест больше нет — попробуйте изменить время');
-  }
-
-  // Без транзакции (драйвер Neon по HTTP их не поддерживает), поэтому порядок важен:
-  // сначала новые варианты, потом переключение раунда, потом сброс голосов.
-  // Если шаг упадёт посередине, экран покажет прежний раунд, а повтор подбора всё исправит.
-  const round = trip.round + 1;
-  await db
-    .insert(tripSuggestions)
-    .values(results.map((r, i) => ({ tripId: id, placeId: r.placeId, round, rank: i, explanation: r.explanation })))
-    .onConflictDoNothing(); // двойное нажатие: второй запрос подобрал те же места
-  // Раунд переключается, только если его ещё никто не переключил (защита от двойного нажатия).
-  const [updated] = await db
-    .update(trips)
-    .set({ round, status: 'voting' })
-    .where(and(eq(trips.id, id), eq(trips.round, trip.round), ne(trips.status, 'decided')))
-    .returning();
-  if (!updated) {
-    const current = await loadTrip(id);
-    return current ? c.json(await tripView(current, user.id)) : fail(c, 404, 'not_found', 'Вылазка не найдена');
-  }
-  await db.delete(votes).where(eq(votes.tripId, id)); // новая тройка — голосуем заново
-
+  if (!result) return fail(c, 404, 'not_found', 'Вылазка не найдена');
+  if (result.error) return result.error;
+  if (!result.results) return c.json(await tripView(result.trip, user.id));
+  const { results, answerCount, trip: { round } } = result;
   await track(round === 1 ? 'suggestions_generated' : 'more_options_requested', {
     userId: user.id,
     tripId: id,
-    props: { round, answers: answers.length, placeIds: results.map((r) => r.placeId), relaxed: results[0]?.relaxed },
+    props: { round, answers: answerCount, placeIds: results.map((r) => r.placeId), relaxed: results[0]?.relaxed },
   });
-  return c.json(await tripView(updated!, user.id));
+  return c.json(await tripView(result.trip, user.id));
 });
 
 // 6. Голосование: один голос на участника, можно переголосовать.
@@ -235,20 +249,23 @@ tripRoutes.post('/:id/vote', async (c) => {
   const id = c.req.param('id');
   const body = await parseBody(c, voteBody);
   if (!body) return fail(c, 400, 'bad_request', 'Выберите место');
-  const trip = await loadTrip(id);
-  if (!trip) return fail(c, 404, 'not_found', 'Вылазка не найдена');
-  if (trip.status !== 'voting') return fail(c, 409, 'not_voting', 'Сейчас голосование не идёт');
+  const result = await withLockedTrip(id, async (tx, trip) => {
+    if (trip.status !== 'voting') return { error: fail(c, 409, 'not_voting', 'Сейчас голосование не идёт') };
 
-  const options = await currentSuggestions(trip);
-  if (!options.some((o) => o.place.id === body.placeId)) {
-    return fail(c, 400, 'bad_place', 'Этого места нет среди вариантов');
-  }
-  await db
-    .insert(votes)
-    .values({ tripId: id, userId: user.id, placeId: body.placeId })
-    .onConflictDoUpdate({ target: [votes.tripId, votes.userId], set: { placeId: body.placeId, createdAt: new Date() } });
+    const options = await currentSuggestions(trip, tx);
+    if (!options.some((o) => o.place.id === body.placeId)) {
+      return { error: fail(c, 400, 'bad_place', 'Этого места нет среди вариантов') };
+    }
+    await tx
+      .insert(votes)
+      .values({ tripId: id, userId: user.id, placeId: body.placeId })
+      .onConflictDoUpdate({ target: [votes.tripId, votes.userId], set: { placeId: body.placeId, createdAt: new Date() } });
+    return { trip };
+  });
+  if (!result) return fail(c, 404, 'not_found', 'Вылазка не найдена');
+  if (result.error) return result.error;
   await track('vote_cast', { userId: user.id, tripId: id, props: { placeId: body.placeId } });
-  return c.json(await tripView(trip, user.id));
+  return c.json(await tripView(result.trip, user.id));
 });
 
 // 7. Организатор завершает голосование. При ничьей выбирает сам.
@@ -257,47 +274,48 @@ tripRoutes.post('/:id/finish', async (c) => {
   const id = c.req.param('id');
   const body = await parseBody(c, finishBody);
   if (!body) return fail(c, 400, 'bad_request', 'Некорректный запрос');
-  const trip = await loadTrip(id);
-  if (!trip) return fail(c, 404, 'not_found', 'Вылазка не найдена');
-  if (trip.organizerId !== user.id) return fail(c, 403, 'forbidden', 'Завершает организатор');
-  // Повторное нажатие после завершения — просто показываем итог, без ошибки и без новой рассылки.
-  if (trip.status === 'decided') return c.json(await tripView(trip, user.id));
-  if (trip.status !== 'voting') return fail(c, 409, 'not_voting', 'Сейчас голосование не идёт');
+  const result = await withLockedTrip(id, async (tx, trip) => {
+    if (trip.organizerId !== user.id) return { error: fail(c, 403, 'forbidden', 'Завершает организатор') };
+    // Повторное нажатие после завершения — просто показываем итог, без ошибки и без новой рассылки.
+    if (trip.status === 'decided') return { trip };
+    if (trip.status !== 'voting') return { error: fail(c, 409, 'not_voting', 'Сейчас голосование не идёт') };
 
-  const options = (await currentSuggestions(trip)).map((o) => o.place.id);
-  const tally = await voteTally(id);
-  // Считаем только голоса за текущую тройку.
-  const max = Math.max(0, ...options.map((p) => tally.get(p) ?? 0));
-  const leaders = max > 0 ? options.filter((p) => (tally.get(p) ?? 0) === max) : options;
-
-  let chosenId: number;
-  if (body.placeId !== undefined) {
-    if (!leaders.includes(body.placeId)) {
-      return fail(c, 400, 'bad_place', 'Выбрать можно только из лидеров голосования');
+    if (body.round !== undefined && body.round !== trip.round) {
+      return { error: fail(c, 409, 'round_changed', 'Подборка изменилась — проверьте новые варианты') };
     }
-    chosenId = body.placeId;
-  } else if (leaders.length === 1) {
-    chosenId = leaders[0]!;
-  } else {
-    return fail(c, 409, 'tie', 'Ничья — выберите место сами', { leaders });
-  }
+    const options = (await currentSuggestions(trip, tx)).map((o) => o.place.id);
+    const tally = await voteTally(tx, id);
+    // Считаем только голоса за текущую подборку.
+    const max = Math.max(0, ...options.map((p) => tally.get(p) ?? 0));
+    const leaders = max > 0 ? options.filter((p) => (tally.get(p) ?? 0) === max) : options;
 
-  // Только если голосование ещё идёт: при двойном нажатии второй запрос ничего не изменит
-  // и не разошлёт карточки повторно.
-  const [updated] = await db
-    .update(trips)
-    .set({ status: 'decided', chosenPlaceId: chosenId, decidedAt: new Date() })
-    .where(and(eq(trips.id, id), eq(trips.status, 'voting')))
-    .returning();
-  if (!updated) {
-    const current = await loadTrip(id);
-    return current ? c.json(await tripView(current, user.id)) : fail(c, 404, 'not_found', 'Вылазка не найдена');
+    let chosenId: number;
+    if (body.placeId !== undefined) {
+      if (!leaders.includes(body.placeId)) {
+        return { error: fail(c, 400, 'bad_place', 'Выбрать можно только из лидеров голосования') };
+      }
+      chosenId = body.placeId;
+    } else if (leaders.length === 1) {
+      chosenId = leaders[0]!;
+    } else {
+      return { error: fail(c, 409, 'tie', 'Ничья — выберите место сами', { leaders }) };
+    }
+
+    const [updated] = await tx
+      .update(trips)
+      .set({ status: 'decided', chosenPlaceId: chosenId, decidedAt: new Date() })
+      .where(eq(trips.id, id))
+      .returning();
+    const by = max > 0 && leaders.length === 1 ? 'vote' : 'organizer';
+    return { trip: updated!, decision: { placeId: chosenId, round: trip.round, by } };
+  });
+  if (!result) return fail(c, 404, 'not_found', 'Вылазка не найдена');
+  if (result.error) return result.error;
+  if (result.decision) {
+    await track('place_chosen', { userId: user.id, tripId: id, props: result.decision });
+    inBackground(c, sendResultCards(result.trip));
   }
-  const by = max > 0 && leaders.length === 1 ? 'vote' : 'organizer';
-  await track('place_chosen', { userId: user.id, tripId: id, props: { placeId: chosenId, round: trip.round, by } });
-  // Карточки рассылаются после ответа: организатору не нужно ждать, пока бот напишет всем.
-  inBackground(c, sendResultCards(updated!));
-  return c.json(await tripView(updated!, user.id));
+  return c.json(await tripView(result.trip, user.id));
 });
 
 /** На Cloudflare работа после ответа держится через waitUntil, в Node процесс и так продолжает жить. */
