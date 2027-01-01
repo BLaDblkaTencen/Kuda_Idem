@@ -15,7 +15,7 @@ it('в группе открывает Mini App по ссылке, в личке
     launchKeyboard(privateChat, 'example_bot', 'https://example.test', shortName, id).inline_keyboard[0]![0];
   expect(button(false)).toEqual({ text: 'Собрать вылазку', url: 'https://t.me/example_bot?startapp' });
   expect(button(false, 'app', 'test-1')).toMatchObject({ url: 'https://t.me/example_bot/app?startapp=test-1' });
-  expect(button(true, '', 'test-2')).toMatchObject({ url: 'https://t.me/example_bot?startapp=test-2' });
+  expect(button(true, '', 'test-2')).toMatchObject({ web_app: { url: 'https://example.test/?trip=test-2' } });
   expect(button(true)).toMatchObject({ web_app: { url: 'https://example.test' } });
 });
 

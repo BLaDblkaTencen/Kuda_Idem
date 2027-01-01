@@ -5,7 +5,7 @@ import type { InlineQueryResultArticle } from 'grammy/types';
 import { config } from './config.js';
 import { HELP_TEXT, PROFILE_VERSION, syncBotProfile } from './bot-profile.js';
 import { getAppState, setAppState } from './db/setup.js';
-import { db } from './db/client.js';
+import { transaction } from './db/client.js';
 import { users } from './db/schema.js';
 
 // Бот работает в одном из двух режимов (BOT_MODE):
@@ -46,13 +46,15 @@ function appLink(username: string, shortName: string, tripId: string): string {
   return `https://t.me/${username}${path}?startapp${tripId ? '=' + tripId : ''}`;
 }
 
-// Telegram разрешает кнопку web_app только в личке. Для остальных чатов
-// и ссылок на конкретную вылазку используем тот же startapp, что в приглашении.
+// В личке передаём номер встречи прямо в адресе кнопки приложения.
+// В группе доступна обычная ссылка startapp, как в приглашении.
 export function launchKeyboard(privateChat: boolean, username: string, url: string, shortName: string, tripId = '') {
   const text = tripId ? 'Открыть вылазку' : 'Собрать вылазку';
-  return privateChat && !tripId
-    ? new InlineKeyboard().webApp(text, url)
-    : new InlineKeyboard().url(text, appLink(username, shortName, tripId));
+  if (!privateChat) return new InlineKeyboard().url(text, appLink(username, shortName, tripId));
+  if (!tripId) return new InlineKeyboard().webApp(text, url);
+  const target = new URL(url);
+  target.searchParams.set('trip', tripId);
+  return new InlineKeyboard().webApp(text, target.href);
 }
 
 function registerHandlers(bot: Bot): void {
@@ -62,7 +64,8 @@ function registerHandlers(bot: Bot): void {
       return;
     }
     // /start <id вылазки> — открыть сразу нужную вылазку.
-    const tripId = /^[\w-]{1,32}$/.test(ctx.match) ? ctx.match : '';
+    const payload = ctx.match.trim();
+    const tripId = /^[\w-]{1,32}$/.test(payload) ? payload : '';
     const keyboard = launchKeyboard(ctx.chat.type === 'private', ctx.me.username, config.WEB_APP_URL, config.MINI_APP_SHORT_NAME, tripId);
     const send = () =>
       ctx.reply(
@@ -94,19 +97,22 @@ export async function sendPrompt(
   user: { id: number; firstName?: string },
   send: () => Promise<{ message_id: number }>,
 ): Promise<void> {
-  const [row] = await db.select({ last: users.lastPromptMessageId }).from(users).where(eq(users.id, user.id));
   const sent = await send();
-  if (user.firstName) {
-    // /start может прислать тот, кто ещё не открывал приложение, — тогда его ещё нет в базе.
-    await db
-      .insert(users)
-      .values({ id: user.id, firstName: user.firstName, lastPromptMessageId: sent.message_id })
-      .onConflictDoUpdate({ target: users.id, set: { lastPromptMessageId: sent.message_id } });
-  } else {
-    await db.update(users).set({ lastPromptMessageId: sent.message_id }).where(eq(users.id, user.id));
-  }
-  if (row?.last && row.last !== sent.message_id) {
-    await api.deleteMessage(user.id, row.last).catch(() => {}); // старше 48 часов или уже удалено вручную
+  // Запросы к Telegram выполняются вне блокировки. Если ответ на первую
+  // отправку пришёл позже второй, оставляем больший номер сообщения в чате.
+  const obsolete = await transaction(async (tx) => {
+    if (user.firstName) {
+      await tx.insert(users).values({ id: user.id, firstName: user.firstName }).onConflictDoNothing();
+    }
+    const [row] = await tx.select({ last: users.lastPromptMessageId }).from(users)
+      .where(eq(users.id, user.id)).for('update');
+    if (!row || row.last === sent.message_id) return;
+    if (row.last && row.last > sent.message_id) return sent.message_id;
+    await tx.update(users).set({ lastPromptMessageId: sent.message_id }).where(eq(users.id, user.id));
+    return row.last;
+  });
+  if (obsolete) {
+    await api.deleteMessage(user.id, obsolete).catch(() => {}); // старше 48 часов или уже удалено вручную
   }
 }
 

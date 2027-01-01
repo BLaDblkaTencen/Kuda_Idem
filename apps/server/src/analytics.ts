@@ -6,6 +6,7 @@ export type EventName =
   | 'trip_created'
   | 'trip_opened'
   | 'answer_submitted'
+  | 'answer_updated'
   | 'suggestions_generated'
   | 'more_options_requested'
   | 'vote_cast'
@@ -19,12 +20,15 @@ export async function track(
   ctx: { userId?: number; tripId?: string; props?: Record<string, unknown> } = {},
 ): Promise<void> {
   try {
-    await db.insert(events).values({
+    const insert = db.insert(events).values({
       name,
+      firstOpen: name === 'trip_opened',
       userId: ctx.userId ?? null,
       tripId: ctx.tripId ?? null,
       props: ctx.props ?? {},
     });
+    if (name === 'trip_opened') await insert.onConflictDoNothing();
+    else await insert;
   } catch (err) {
     console.warn('Не удалось записать событие', name, err);
   }

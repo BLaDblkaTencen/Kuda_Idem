@@ -76,8 +76,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   dictionaries: () => request<Dictionaries>('GET', '/api/dictionaries'),
-  createTrip: (startsAt: string) => request<Trip>('POST', '/api/trips', { startsAt }),
-  getTrip: (id: string) => request<Trip>('GET', `/api/trips/${id}`),
+  createTrip: (startsAt: string, requestId: string) => request<Trip>('POST', '/api/trips', { startsAt, requestId }),
+  getTrip: (id: string, refresh = false) => request<Trip>('GET', `/api/trips/${id}${refresh ? '?refresh=1' : ''}`),
   answer: (id: string, answer: Answer, round?: number) =>
     request<Trip>('PUT', `/api/trips/${id}/answer`, { ...answer, round }),
   suggest: (id: string, round: number) => request<Trip>('POST', `/api/trips/${id}/suggest`, { round }),

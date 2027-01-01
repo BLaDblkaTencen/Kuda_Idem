@@ -33,6 +33,18 @@ export function navigate(route: Route): void {
   window.location.hash = route.name === 'create' ? '#/' : route.name === 'trip' ? `#/trip/${route.id}` : `#/trip/${route.id}/answer`;
 }
 
+export function Notice({ title, text, action, onClick }: {
+  title: string; text: string; action: string; onClick: () => void;
+}) {
+  return (
+    <div className="card center">
+      <h2 className="place-name">{title}</h2>
+      <p className="muted">{text}</p>
+      <button className="btn secondary" onClick={onClick}>{action}</button>
+    </div>
+  );
+}
+
 // ---------- всплывающие подсказки ----------
 
 const ToastContext = createContext<(text: string) => void>(() => {});

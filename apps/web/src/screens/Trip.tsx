@@ -5,7 +5,7 @@ import { haptic, openExternal, telegramUserId } from '../telegram';
 import { pendingInvite } from '../pending-invite';
 import { useShare } from '../share';
 import type { Trip as TripData } from '../types';
-import { Avatar, BottomBar, navigate, plural, priceLabel, Spinner, useSingleFlight, useToast } from '../ui';
+import { Avatar, BottomBar, navigate, Notice, plural, priceLabel, Spinner, useSingleFlight, useToast } from '../ui';
 
 // Как часто экран спрашивает сервер о чужих изменениях (ответы, голоса).
 // Свои действия обновляют экран сразу, без ожидания.
@@ -23,8 +23,8 @@ function useTrip(id: string) {
     setError(null);
   }, []);
 
-  const reload = useCallback(async () => {
-    const request = api.getTrip(id);
+  const reload = useCallback(async (refresh = false) => {
+    const request = api.getTrip(id, refresh);
     pending.current = request;
     try {
       const next = await request;
@@ -51,7 +51,7 @@ function useTrip(id: string) {
   useEffect(() => {
     if (trip?.status === 'decided' || trip?.status === 'expired' || error?.notFound) return;
     const t = window.setInterval(() => {
-      if (!pending.current && document.visibilityState === 'visible') void reload();
+      if (!pending.current && document.visibilityState === 'visible') void reload(true);
     }, POLL_MS);
     return () => window.clearInterval(t);
   }, [reload, trip?.status, error?.notFound]);
@@ -60,7 +60,7 @@ function useTrip(id: string) {
   useEffect(() => {
     if (!trip || trip.status === 'decided' || trip.status === 'expired') return;
     if (trip.remainingMs == null || trip.remainingMs > POLL_MS) return;
-    const timer = window.setTimeout(() => void reload(), trip.remainingMs);
+    const timer = window.setTimeout(() => void reload(true), trip.remainingMs);
     return () => window.clearTimeout(timer);
   }, [trip, reload]);
 
@@ -87,13 +87,12 @@ export function Trip({ tripId, freshInvite }: { tripId: string; freshInvite: boo
   const expired = trip?.status === 'expired';
   if (expired || error?.notFound) {
     return (
-      <div className="card center">
-        <h2 className="place-name">{expired ? 'Время встречи уже наступило' : 'Вылазка не найдена'}</h2>
-        <p className="muted">{expired ? 'Место не выбрали. Можно собрать новую вылазку.' : 'Проверьте ссылку или соберите свою.'}</p>
-        <button className="btn secondary" onClick={() => navigate({ name: 'create' })}>
-          Собрать вылазку
-        </button>
-      </div>
+      <Notice
+        title={expired ? 'Время встречи уже наступило' : 'Вылазка не найдена'}
+        text={expired ? 'Место не выбрали. Можно собрать новую вылазку.' : 'Проверьте ссылку или соберите свою.'}
+        action="Собрать вылазку"
+        onClick={() => navigate({ name: 'create' })}
+      />
     );
   }
   if (!trip) {
@@ -238,12 +237,11 @@ function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<T
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
-  const { voted, people, tie } = votingSummary(trip.participants, trip.suggestions);
-  const tieLeaders = choosing ? tie : null;
-  const hasTie = tie !== null;
+  const { voted, people, choices, reason } = votingSummary(trip.participants, trip.suggestions);
+  const selectable = choosing ? choices : null;
   useEffect(() => {
-    if (choosing && !hasTie) setChoosing(false);
-  }, [hasTie, choosing]);
+    if (!reason) setChoosing(false);
+  }, [reason]);
 
   const once = useSingleFlight();
   const run = (key: string, action: () => Promise<TripData>) => once(async () => {
@@ -258,14 +256,13 @@ function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<T
     } catch (e) {
       if (e instanceof ApiError && e.code === 'survey_required') {
         navigate({ name: 'survey', id: trip.id });
-      } else if (e instanceof ApiError && e.code === 'tie') {
+      } else if (e instanceof ApiError && (e.code === 'tie' || e.code === 'no_votes')) {
         const latest = await reload();
         if (!latest) {
           toast('Не удалось обновить голоса. Попробуйте ещё раз');
         } else if (latest.status === 'voting' && latest.round === trip.round &&
-          votingSummary(latest.participants, latest.suggestions).tie) {
+          votingSummary(latest.participants, latest.suggestions).choices) {
           setChoosing(true);
-          toast(e.message);
         }
       } else {
         if (e instanceof ApiError && ['bad_place', 'round_changed', 'expired', 'not_voting'].includes(e.code)) {
@@ -283,21 +280,24 @@ function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<T
   return (
     <>
       <div className="row between">
-        <h2 className="place-name">{tieLeaders ? 'Ничья! Решающий голос за вами' : 'Голосуем'}</h2>
-        {!tieLeaders && trip.suggestions.length > 0 && (
+        <h2 className="place-name">{!selectable ? 'Голосуем' :
+          reason === 'no_votes' ? 'Пока никто не проголосовал' : 'Ничья! Решающий голос за вами'}</h2>
+        {!selectable && trip.suggestions.length > 0 && (
           <span className="hint">
             проголосовали {voted} из {people}
           </span>
         )}
       </div>
-      {tieLeaders && <p className="muted">Выберите одно из лидирующих мест.</p>}
+      {selectable && <p className="muted">{reason === 'no_votes'
+        ? 'Выберите любое место или вернитесь к голосованию.'
+        : 'Выберите одно из лидирующих мест.'}</p>}
       {!trip.suggestions.length && <p className="muted">{trip.isOrganizer
         ? 'Эти места больше не подходят. Нажмите «Другие варианты».'
         : 'Эти места больше не подходят. Ждём новый подбор от организатора.'}</p>}
 
       {trip.suggestions.map(({ place, voters }) => {
         const mine = trip.myVote === place.id;
-        const isLeaderInTie = tieLeaders?.includes(place.id);
+        const canPick = selectable?.includes(place.id);
         return (
           <article key={place.id} className={`card vote-card${mine ? ' accent' : ''}`}>
             <div className="vote-head">
@@ -333,8 +333,8 @@ function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<T
                 <button className="link-btn" onClick={() => openExternal(place.mapsUrl)}>
                   Карта
                 </button>
-                {tieLeaders ? (
-                  isLeaderInTie && (
+                {selectable ? (
+                  canPick && (
                     <button className="pill on" disabled={!!busy} onClick={() => void run(`pick${place.id}`, () => api.finish(trip.id, trip.round, place.id))}>
                       Идём сюда
                     </button>
@@ -358,14 +358,19 @@ function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<T
         );
       })}
 
-      {trip.isOrganizer && !tieLeaders && (
+      {trip.isOrganizer && selectable && (
+        <button className="link-btn center" disabled={!!busy} onClick={() => setChoosing(false)}>
+          Вернуться к голосованию
+        </button>
+      )}
+      {trip.isOrganizer && !selectable && (
         <button className="link-btn center" disabled={!!busy} onClick={() => void run('more', () => api.suggest(trip.id, trip.round))}>
           {busy === 'more' ? 'Ищем…' : 'Другие варианты'}
         </button>
       )}
 
       {trip.suggestions.length > 0 && (trip.isOrganizer ? (
-        !tieLeaders && (
+        !selectable && (
           <BottomBar hint={voted === 0 ? 'Пока никто не проголосовал — выбор будет за вами' : undefined}>
             <button className="btn" disabled={!!busy} onClick={() => void run('finish', () => api.finish(trip.id, trip.round))}>
               {trip.needsSurvey ? 'Заполнить анкету' : busy === 'finish' ? 'Подводим итог…' : 'Завершить голосование'}

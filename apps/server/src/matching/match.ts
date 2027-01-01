@@ -76,31 +76,24 @@ function parseHm(hm: string): number {
   return (h ?? 0) * 60 + (m ?? 0);
 }
 
-function isOpenAtLocal(hours: WeeklyHours | null, weekday: number, minutes: number): boolean {
-  if (hours === null) return true; // парки, набережные — открыто всегда
-  const today = hours[weekday];
-  if (today) {
-    const open = parseHm(today.open);
-    const close = parseHm(today.close);
-    if (open <= close ? minutes >= open && minutes < close : minutes >= open) return true;
-  }
-  // Ночная смена вчерашнего дня (например, вчера 22:00–05:00, сейчас 01:00).
-  const yesterday = hours[(weekday + 6) % 7];
-  if (yesterday) {
-    const open = parseHm(yesterday.open);
-    const close = parseHm(yesterday.close);
-    if (close < open && minutes < close) return true;
+export function isOpenAt(hours: WeeklyHours | null, at: Date): boolean {
+  if (hours === null) return true;
+  const { weekday, minutes } = toCityTime(at);
+  const start = minutes + at.getUTCSeconds() / 60 + at.getUTCMilliseconds() / 60_000;
+  // Вчерашняя ночная смена, сегодняшняя и следующая могут стыковаться.
+  // Проверяем весь час без перерывов. Закрыться ровно в конце часа можно.
+  let until = start;
+  const day = 24 * 60;
+  for (const offset of [-1, 0, 1]) {
+    const shift = hours[(weekday + offset + 7) % 7];
+    if (!shift) continue;
+    const open = parseHm(shift.open) + offset * day;
+    if (open > until) break;
+    const close = parseHm(shift.close) + offset * day;
+    until = Math.max(until, close < open ? close + day : close);
+    if (until >= start + MIN_OPEN_AHEAD_MIN) return true;
   }
   return false;
-}
-
-export function isOpenAt(hours: WeeklyHours | null, at: Date): boolean {
-  const start = toCityTime(at);
-  const later = toCityTime(new Date(at.getTime() + MIN_OPEN_AHEAD_MIN * 60_000));
-  return (
-    isOpenAtLocal(hours, start.weekday, start.minutes) &&
-    isOpenAtLocal(hours, later.weekday, later.minutes)
-  );
 }
 
 function inSeason(season: string, at: Date): boolean {

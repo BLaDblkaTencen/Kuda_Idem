@@ -68,5 +68,15 @@ export const MIGRATIONS: ReadonlyArray<{ tag: string; statements: readonly strin
     "statements": [
       "CREATE TABLE \"app_state\" (\n\t\"key\" text PRIMARY KEY NOT NULL,\n\t\"value\" text NOT NULL,\n\t\"updated_at\" timestamp with time zone DEFAULT now() NOT NULL\n);"
     ]
+  },
+  {
+    "tag": "0008_shallow_shard",
+    "statements": [
+      "ALTER TABLE \"events\" ADD COLUMN \"first_open\" boolean DEFAULT false NOT NULL;",
+      "ALTER TABLE \"trips\" ADD COLUMN \"request_id\" uuid;",
+      "-- Среди прежних открытий отмечаем только первое. Историю не удаляем.\nUPDATE \"events\" SET \"first_open\" = true WHERE \"id\" IN (\n  SELECT min(\"id\") FROM \"events\" WHERE \"name\" = 'trip_opened'\n  GROUP BY \"trip_id\", \"user_id\"\n);",
+      "CREATE UNIQUE INDEX \"events_first_open_idx\" ON \"events\" USING btree (\"trip_id\",\"user_id\") WHERE \"events\".\"first_open\";",
+      "CREATE UNIQUE INDEX \"trips_organizer_request_idx\" ON \"trips\" USING btree (\"organizer_id\",\"request_id\");"
+    ]
   }
 ];

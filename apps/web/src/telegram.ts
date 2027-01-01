@@ -1,5 +1,5 @@
-// Тонкая обёртка над window.Telegram.WebApp. Вне Telegram (в обычном браузере) всё работает,
-// просто без нативных возможностей: кнопка «назад», вибрация, отправка сообщения в чат.
+// Тонкая обёртка над window.Telegram.WebApp. Без Telegram тестовый вход есть только локально.
+import { launchTripId } from './launch';
 
 interface TgWebApp {
   initData: string;
@@ -32,7 +32,7 @@ const tg: TgWebApp | undefined = window.Telegram?.WebApp;
 /** true, если приложение открыто внутри Telegram (есть подписанные данные пользователя). */
 export const inTelegram = Boolean(tg?.initData);
 export const initData = tg?.initData ?? '';
-export const startParam = tg?.initDataUnsafe.start_param;
+export const startParam = launchTripId(window.location.search, window.location.hash, tg?.initDataUnsafe.start_param);
 export const telegramUserId = tg?.initDataUnsafe.user?.id;
 
 export function initTelegram(): void {

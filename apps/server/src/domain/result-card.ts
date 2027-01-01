@@ -48,6 +48,9 @@ export function resultCardText(opts: { place: Place; startsAt: Date; participant
   ];
   if (hours) lines.push(`🕑 ${hours}`);
   if (place.description) lines.push('', escape(place.description));
-  if (participants.length) lines.push('', `👥 Идут: ${participants.map(escape).join(', ')}`);
+  if (participants.length) {
+    const verb = participants.length === 1 ? 'Идёт' : 'Идут';
+    lines.push('', `👥 ${verb}: ${participants.map(escape).join(', ')}`);
+  }
   return lines.join('\n');
 }

@@ -18,7 +18,11 @@ function cityDays(now: number): Day[] {
 }
 
 export const toStartsAt = (day: string, time: string) => `${day}T${time}:00+03:00`;
-export const isPast = (day: string, time: string) => Date.parse(toStartsAt(day, time)) < Date.now() + MIN_LEAD_MS;
+export function timeWarning(day: string, time: string, now = Date.now()) {
+  const remaining = Date.parse(toStartsAt(day, time)) - now;
+  if (remaining <= 0) return 'Это время уже прошло — выберите другое';
+  if (remaining < MIN_LEAD_MS) return 'До встречи должно оставаться хотя бы 15 минут';
+}
 
 /** Время по умолчанию: 19:00, а если уже поздно — ближайший целый час. */
 function defaultWhen(days: Day[], now: number) {

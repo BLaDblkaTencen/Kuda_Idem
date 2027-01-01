@@ -54,8 +54,19 @@ describe('isOpenAt', () => {
 
   it('не предлагает место, которое закроется меньше чем через час', () => {
     const cafe = byName('Тестовый причал').hours; // 08:00–22:00
+    expect(isOpenAt(cafe, new Date('2026-11-20T18:00:00Z'))).toBe(true);
+    expect(isOpenAt(cafe, new Date('2026-11-20T18:00:01Z'))).toBe(false);
+    expect(isOpenAt(bar, new Date('2026-11-20T23:00:00Z'))).toBe(true); // сб 02:00
     expect(isOpenAt(cafe, new Date('2026-11-20T18:30:00Z'))).toBe(false); // 21:30
     expect(isOpenAt(cafe, new Date('2026-11-20T17:30:00Z'))).toBe(true); // 20:30
+  });
+
+  it('учитывает перерыв между сменами внутри часа', () => {
+    const hours = Array.from({ length: 7 }, () => ({ open: '00:00', close: '24:00' }));
+    const at = new Date('2026-11-20T20:30:00Z'); // пятница 23:30
+    expect(isOpenAt(hours, at)).toBe(true);
+    hours[6]!.open = '00:10';
+    expect(isOpenAt(hours, at)).toBe(false);
   });
 
   it('места без часов работы открыты всегда', () => {

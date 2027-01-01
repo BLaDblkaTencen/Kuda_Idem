@@ -8,5 +8,7 @@ export function votingSummary(participants: Member[], suggestions: Option[]) {
   // Как на сервере, до первого голоса организатор может выбрать любое место.
   const max = Math.max(0, ...suggestions.map((s) => s.voters.length));
   const leaders = suggestions.filter((s) => s.voters.length === max).map((s) => s.place.id);
-  return { voted: voters.size, people: people.size, tie: leaders.length > 1 ? leaders : null };
+  const choices = leaders.length > 1 ? leaders : null;
+  const reason = choices ? (max === 0 ? 'no_votes' : 'tie') : null;
+  return { voted: voters.size, people: people.size, choices, reason };
 }

@@ -33,7 +33,10 @@ function expired(trip: Trip): boolean {
 
 const expiredError = (c: Context) => fail(c, 409, 'expired', 'Время встречи уже наступило');
 
-const createTripBody = z.object({ startsAt: z.iso.datetime({ offset: true }) });
+const createTripBody = z.object({
+  startsAt: z.iso.datetime({ offset: true }),
+  requestId: z.uuid().optional(), // старые клиенты не присылают ключ повтора
+});
 
 const answerBody = z.object({
   round: z.number().int().positive().optional(),
@@ -189,9 +192,20 @@ tripRoutes.post('/', async (c) => {
   if (startsAt.getTime() <= now || startsAt.getTime() > now + MAX_DAYS_AHEAD * 86_400_000) {
     return fail(c, 400, 'bad_date', `Дата должна быть в ближайшие ${MAX_DAYS_AHEAD} дней`);
   }
-  const [trip] = await db.insert(trips).values({ id: nanoid(10), organizerId: user.id, startsAt }).returning();
-  await track('trip_created', { userId: user.id, tripId: trip!.id });
-  return c.json(await tripView(trip!, user.id), 201);
+  const { requestId } = body;
+  const [trip] = await db.insert(trips).values({ id: nanoid(10), organizerId: user.id, startsAt, requestId })
+    .onConflictDoNothing({ target: [trips.organizerId, trips.requestId] }).returning();
+  if (!trip) {
+    const previous = requestId && await db.query.trips.findFirst({
+      where: and(eq(trips.organizerId, user.id), eq(trips.requestId, requestId)),
+    });
+    if (!previous || previous.startsAt.getTime() !== startsAt.getTime()) {
+      return fail(c, 409, 'request_conflict', 'Для этой попытки уже выбрано другое время');
+    }
+    return c.json(await tripView(previous, user.id));
+  }
+  await track('trip_created', { userId: user.id, tripId: trip.id });
+  return c.json(await tripView(trip, user.id), 201);
 });
 
 // Экран вылазки.
@@ -200,14 +214,15 @@ tripRoutes.get('/:id', async (c) => {
   const id = c.req.param('id');
   const trip = await loadTrip(id);
   if (!trip) return fail(c, 404, 'not_found', 'Вылазка не найдена');
-  if (!expired(trip) && trip.organizerId !== user.id) await track('trip_opened', { userId: user.id, tripId: id });
+  if (c.req.query('refresh') !== '1' && !expired(trip) && trip.organizerId !== user.id) {
+    await track('trip_opened', { userId: user.id, tripId: id });
+  }
   return c.json(await tripView(trip, user.id));
 });
 
-async function hasAnswer(tx: Tx, tripId: string, userId: number) {
-  const rows = await tx.select({ id: tripAnswers.userId }).from(tripAnswers)
-    .where(and(eq(tripAnswers.tripId, tripId), eq(tripAnswers.userId, userId)));
-  return rows.length > 0;
+function sameChoices(a: string[], b: string[]) {
+  // В новой анкете b дубли уже убраны. В старой они ещё могут встречаться.
+  return a.length === b.length && b.every((value) => a.includes(value));
 }
 
 // Все варианты недействительны. Сохраняем анкеты и меняем номер раунда,
@@ -264,29 +279,36 @@ tripRoutes.put('/:id/answer', async (c) => {
   const body = await parseBody(c, answerBody);
   if (!body) return fail(c, 400, 'bad_request', 'Проверьте ответы анкеты');
   const result = await withLockedTrip(c, id, async (tx, trip) => {
-    if (trip.status === 'decided' || (trip.status === 'voting' && await hasAnswer(tx, id, user.id))) {
+    const [previous] = await tx.select().from(tripAnswers)
+      .where(and(eq(tripAnswers.tripId, id), eq(tripAnswers.userId, user.id)));
+    if (trip.status === 'decided' || (trip.status === 'voting' && previous)) {
       return { error: fail(c, 409, 'closed', 'Изменить ответ уже нельзя — вернитесь к вылазке') };
     }
     if ((trip.status === 'voting' || body.round !== undefined) && body.round !== trip.round) {
       return { error: fail(c, 409, 'closed', 'Подборка изменилась. Откройте анкету заново') };
     }
-    const { district, districts, round, ...rest } = body;
+    const { district, districts, budget, moods, constraints } = body;
     const values = {
-      ...rest,
+      budget,
+      moods: [...new Set(moods)],
+      constraints: [...new Set(constraints)],
       districts: [...new Set(districts ?? (district ? [district] : []))],
       updatedAt: new Date(),
     };
+    if (previous && previous.budget === budget && sameChoices(previous.moods, values.moods) &&
+      sameChoices(previous.districts, values.districts) && sameChoices(previous.constraints, values.constraints)) {
+      return { trip };
+    }
     await tx
       .insert(tripAnswers)
       .values({ tripId: id, userId: user.id, ...values })
       .onConflictDoUpdate({ target: [tripAnswers.tripId, tripAnswers.userId], set: values });
     const reopened = trip.status === 'voting' ? await applyLateAnswer(tx, trip) : undefined;
-    return { trip: reopened ?? trip, values };
+    return { trip: reopened ?? trip, event: previous ? 'answer_updated' : 'answer_submitted' } as const;
   });
   if (!result) return fail(c, 404, 'not_found', 'Вылазка не найдена');
   if (result.error) return result.error;
-  const { updatedAt, ...props } = result.values;
-  await track('answer_submitted', { userId: user.id, tripId: id, props });
+  if (result.event) await track(result.event, { userId: user.id, tripId: id });
   return c.json(await tripView(result.trip, user.id));
 });
 
@@ -416,6 +438,8 @@ tripRoutes.post('/:id/finish', async (c) => {
       chosenId = body.placeId;
     } else if (leaders.length === 1) {
       chosenId = leaders[0]!;
+    } else if (max === 0) {
+      return { error: fail(c, 409, 'no_votes', 'Пока нет голосов — выберите место сами', { leaders }) };
     } else {
       return { error: fail(c, 409, 'tie', 'Ничья — выберите место сами', { leaders }) };
     }

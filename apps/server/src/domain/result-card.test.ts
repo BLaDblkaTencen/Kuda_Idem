@@ -19,6 +19,11 @@ const place = {
 const friday19 = new Date('2026-11-20T16:00:00Z');
 
 describe('resultCardText', () => {
+  it('для одного участника пишет «Идёт»', () => {
+    const text = resultCardText({ place, startsAt: friday19, participants: ['Матвей'] });
+    expect(text).toContain('Идёт: Матвей');
+  });
+
   it('собирает место, время, чек, часы и участников', () => {
     const text = resultCardText({ place, startsAt: friday19, participants: ['Маша', 'Петя'] });
     expect(text).toContain('<b>Идём в пивоварню «Бар &lt;Маяк&gt;»</b>');

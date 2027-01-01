@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest';
-import { toStartsAt, tripSchedule } from './trip-time';
+import { timeWarning, toStartsAt, tripSchedule } from './trip-time';
+
+it('различает прошедшее время и слишком близкое начало, в том числе через полночь', () => {
+  const now = Date.parse('2026-12-31T23:55:00+03:00');
+  expect(timeWarning('2026-12-31', '23:54', now)).toContain('прошло');
+  expect(timeWarning('2027-01-01', '00:05', now)).toContain('15 минут');
+  expect(timeWarning('2027-01-01', '00:10', now)).toBeUndefined();
+});
 
 it.each([
   ['2026-12-31T18:44:00', '2026-12-31', '19:00'],

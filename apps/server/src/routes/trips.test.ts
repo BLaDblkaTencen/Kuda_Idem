@@ -45,6 +45,64 @@ async function request(path: string, body?: object, user = 1) {
 }
 
 const answer = { budget: null, moods: [], constraints: [] };
+
+it('одна попытка создания даёт одну вылазку, даже при одновременных запросах и повторе после обрыва', async () => {
+  const startsAt = new Date(Date.now() + 86400000).toISOString();
+  const body = { startsAt, requestId: crypto.randomUUID() };
+  const results = await Promise.all([request('', body), request('', body)]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 201]);
+  const id = results[0]!.data.id;
+  expect(results[1]!.data.id).toBe(id);
+  expect((await request('', body)).data.id).toBe(id);
+  const created = await pg.query("SELECT id FROM events WHERE trip_id = $1 AND name = 'trip_created'", [id]);
+  expect(created.rows).toHaveLength(1);
+  expect((await request('', { ...body, startsAt: new Date(Date.now() + 2 * 86400000).toISOString() })).status).toBe(409);
+  const otherUser = await request('', body, 2);
+  const otherAttempt = await request('', { startsAt, requestId: crypto.randomUUID() });
+  for (const result of [otherUser, otherAttempt]) {
+    expect(result.status).toBe(201);
+    expect(result.data.id).not.toBe(id);
+  }
+});
+
+it('считает первое открытие друга один раз, исключает организатора и фоновый опрос', async () => {
+  const path = await create();
+  await request(path);
+  await request(path + '?refresh=1', undefined, 4);
+  await Promise.all(Array.from({ length: 5 }, () => request(path, undefined, 2)));
+  await request(path, undefined, 3);
+  await request(path + '?refresh=1', undefined, 3);
+  const opens = await pg.query("SELECT user_id::int AS uid FROM events WHERE trip_id = $1 AND name = 'trip_opened' ORDER BY uid", [path.slice(1)]);
+  expect(opens.rows).toEqual([{ uid: 2 }, { uid: 3 }]);
+});
+
+it('считает первичную анкету и изменение отдельно, повторы пропускает, не копирует ответы в аналитику', async () => {
+  const path = await create();
+  const initial = { ...answer, districts: ['center', 'ostryaki'], constraints: ['vegetarian'] };
+  const save = (body: object) => request(path + '/answer', body, 2);
+  await Promise.all([save(initial), save(initial)]);
+  await save({ ...initial, districts: ['ostryaki', 'center'] });
+  await save({ ...initial, budget: 500 });
+  const events = await pg.query("SELECT name, props FROM events WHERE trip_id = $1 AND user_id = 2 ORDER BY id", [path.slice(1)]);
+  expect(events.rows).toEqual([{ name: 'answer_submitted', props: {} }, { name: 'answer_updated', props: {} }]);
+});
+
+it('при нуле голосов организатор может выбрать любое место, при ничьей только лидера', async () => {
+  const path = await create();
+  await request(path + '/answer', answer, 2);
+  const first = (await request(path + '/suggest', {})).data;
+  const ids = first.suggestions.map((s: { place: { id: number } }) => s.place.id);
+  const finish = () => request(path + '/finish', { round: 1 });
+  expect(await finish()).toMatchObject({ status: 409, data: { error: 'no_votes', leaders: ids } });
+  await request(path + '/vote', { placeId: ids[0] });
+  await request(path + '/vote', { placeId: ids[1] }, 2);
+  expect(await finish()).toMatchObject({ status: 409, data: { error: 'tie', leaders: ids.slice(0, 2) } });
+  expect((await request(path + '/finish', { round: 1, placeId: ids[2] })).data.error).toBe('bad_place');
+  const second = await create();
+  const placeId = (await request(second + '/suggest', {})).data.suggestions[3].place.id;
+  expect((await request(second + '/finish', { round: 1, placeId })).data.chosenPlace.id).toBe(placeId);
+});
+
 async function create() {
   const { status, data } = await request('', { startsAt: new Date(Date.now() + 86400000).toISOString() });
   expect(status).toBe(201);

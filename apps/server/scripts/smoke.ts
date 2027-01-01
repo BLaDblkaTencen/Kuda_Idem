@@ -34,7 +34,10 @@ friday.setUTCDate(friday.getUTCDate() + ((5 - friday.getUTCDay() + 7) % 7 || 7))
 friday.setUTCHours(16, 0, 0, 0);
 
 step('1. Маша создаёт вылазку');
-let trip = await call(masha, 'POST', '/api/trips', { startsAt: friday.toISOString() });
+const creation = { startsAt: friday.toISOString(), requestId: crypto.randomUUID() };
+let trip = await call(masha, 'POST', '/api/trips', creation);
+const repeated = await call(masha, 'POST', '/api/trips', creation);
+if (repeated.id !== trip.id) throw new Error('Повтор запроса создал вторую вылазку');
 console.log(`   id=${trip.id}, ${trip.startsAtLabel}`);
 
 step('3. Все отвечают на анкету');

@@ -11,7 +11,10 @@ import {
   jsonb,
   primaryKey,
   index,
+  uniqueIndex,
+  uuid,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 
 // Часы работы по дням недели: индекс 0 = воскресенье (как Date.getDay()).
 // null — выходной. close < open означает работу после полуночи (например 12:00–02:00).
@@ -60,6 +63,7 @@ export const users = pgTable('users', {
 
 export const trips = pgTable('trips', {
   id: text('id').primaryKey(), // короткий id для ссылки
+  requestId: uuid('request_id'), // одна попытка создания, включая повторы при обрыве связи
   organizerId: bigint('organizer_id', { mode: 'number' })
     .notNull()
     .references(() => users.id),
@@ -70,7 +74,7 @@ export const trips = pgTable('trips', {
   chosenPlaceId: integer('chosen_place_id').references(() => places.id),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   decidedAt: timestamp('decided_at', { withTimezone: true }),
-});
+}, (t) => [uniqueIndex('trips_organizer_request_idx').on(t.organizerId, t.requestId)]);
 
 export const tripAnswers = pgTable(
   'trip_answers',
@@ -132,9 +136,13 @@ export const events = pgTable(
     userId: bigint('user_id', { mode: 'number' }),
     tripId: text('trip_id'),
     props: jsonb('props').$type<Record<string, unknown>>().notNull().default({}),
+    firstOpen: boolean('first_open').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('events_name_created_idx').on(t.name, t.createdAt)],
+  (t) => [
+    index('events_name_created_idx').on(t.name, t.createdAt),
+    uniqueIndex('events_first_open_idx').on(t.tripId, t.userId).where(sql`${t.firstOpen}`),
+  ],
 );
 
 // Служебные отметки сервера: какую версию таблицы мест и профиля бота уже применили.

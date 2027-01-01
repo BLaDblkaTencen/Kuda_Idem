@@ -1,6 +1,7 @@
-import { isPast, toStartsAt, tripSchedule } from '../trip-time';
-import { useMemo, useRef, useState } from 'react';
-import { api, ApiError } from '../api';
+import { timeWarning, toStartsAt, tripSchedule } from '../trip-time';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { api, ApiError, getDevUser } from '../api';
+import { createAttempt } from '../create-attempt';
 import { useShare } from '../share';
 import { haptic, telegramUserId } from '../telegram';
 import { pendingInvite } from '../pending-invite';
@@ -32,10 +33,16 @@ export function CreateTrip() {
   const minutesRef = useRef<HTMLInputElement>(null);
   const share = useShare();
   const once = useSingleFlight();
+  const [attempt] = useState(() => createAttempt(telegramUserId ?? getDevUser().id));
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const complete = hh.length === 2 && mm.length === 2 && Number(hh) <= 23 && Number(mm) <= 59;
   const time = `${hh}:${mm}`;
-  const past = complete && isPast(day, time);
+  const warning = complete ? timeWarning(day, time, now) : undefined;
 
   function onHours(raw: string) {
     let v = digits(raw);
@@ -57,17 +64,20 @@ export function CreateTrip() {
   }
 
   const create = () => once(async () => {
+    if (timeWarning(day, time)) return setNow(Date.now());
     setBusy(true);
     setError(null);
     try {
-      const trip = await api.createTrip(toStartsAt(day, time));
+      const startsAt = toStartsAt(day, time);
+      const trip = await api.createTrip(startsAt, attempt.forTime(startsAt));
+      attempt.done();
       try {
         if (telegramUserId) pendingInvite(localStorage, telegramUserId).remember(trip.id, trip.startsAt);
       } catch { /* Хранилище в браузере может быть недоступно. */ }
       // Переходим сразу, даже если Telegram не вызовет callback при отмене.
       navigate({ name: 'trip', id: trip.id });
       haptic.success();
-      await share(trip, 'invite');
+      if (trip.status === 'collecting') await share(trip, 'invite');
     } catch (e) {
       haptic.error();
       setError(e instanceof ApiError ? e.message : 'Не получилось создать вылазку');
@@ -80,9 +90,7 @@ export function CreateTrip() {
     ? 'Впишите время, например 19:30'
     : !complete
       ? 'Такого времени нет — часы от 00 до 23, минуты от 00 до 59'
-      : past
-        ? 'Это время уже прошло — выберите другое'
-        : undefined;
+      : warning;
 
   return (
     <>
@@ -152,7 +160,7 @@ export function CreateTrip() {
         </div>
         <div className="quick-times" role="group" aria-label="Быстрый выбор времени">
           {QUICK_TIMES.map((t) => (
-            <button key={t} type="button" className="chip" aria-pressed={complete && t === time} disabled={isPast(day, t)} onClick={() => pickQuick(t)}>
+            <button key={t} type="button" className="chip" aria-pressed={complete && t === time} disabled={!!timeWarning(day, t, now)} onClick={() => pickQuick(t)}>
               {t}
             </button>
           ))}
@@ -162,7 +170,7 @@ export function CreateTrip() {
       {error && <p className="error-box">{error}</p>}
 
       <BottomBar hint={hint}>
-        <button className="btn" disabled={busy || !complete || past} onClick={create}>
+        <button className="btn" disabled={busy || !complete || !!warning} onClick={create}>
           {busy ? 'Создаём…' : 'Отправить приглашение'}
         </button>
       </BottomBar>

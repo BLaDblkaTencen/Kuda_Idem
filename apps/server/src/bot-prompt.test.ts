@@ -37,6 +37,27 @@ let nextId = 100;
 const send = () => Promise.resolve({ message_id: ++nextId });
 
 describe('sendPrompt', () => {
+  it('при двух одновременных ответах оставляет только новую кнопку, даже если первая отправка задержалась', async () => {
+    const { api, deleted } = fakeApi();
+    const user = { id: 3, firstName: 'Дима' };
+    await sendPrompt(api as never, user, async () => ({ message_id: 200 }));
+    const delayed = Promise.withResolvers<{ message_id: number }>();
+    const older = sendPrompt(api as never, user, () => delayed.promise);
+    await sendPrompt(api as never, user, async () => ({ message_id: 202 }));
+    delayed.resolve({ message_id: 201 });
+    await older;
+    expect(deleted).toEqual([200, 201]);
+    const [row] = await db.select().from(schema.users).where(eq(schema.users.id, user.id));
+    expect(row?.lastPromptMessageId).toBe(202);
+  });
+
+  it('одновременные первые сообщения новому пользователю не оставляют две кнопки', async () => {
+    const { api, deleted } = fakeApi();
+    const user = { id: 4, firstName: 'Аня' };
+    await Promise.all([300, 301].map((message_id) => sendPrompt(api as never, user, async () => ({ message_id }))));
+    expect(deleted).toEqual([300]);
+  });
+
   it('первое сообщение ничего не удаляет, следующее удаляет предыдущее', async () => {
     const { api, deleted } = fakeApi();
     await sendPrompt(api as never, { id: 1, firstName: 'Маша' }, send); // 101 — новый пользователь из /start
