@@ -49,12 +49,20 @@ function useTrip(id: string) {
   }, [reload]);
 
   useEffect(() => {
-    if (trip?.status === 'decided' || error?.notFound) return; // дальше ничего не изменится
+    if (trip?.status === 'decided' || trip?.status === 'expired' || error?.notFound) return;
     const t = window.setInterval(() => {
       if (!pending.current && document.visibilityState === 'visible') void reload();
     }, POLL_MS);
     return () => window.clearInterval(t);
   }, [reload, trip?.status, error?.notFound]);
+
+  // Время до старта считает сервер. Не полагаемся на точность часов телефона.
+  useEffect(() => {
+    if (!trip || trip.status === 'decided' || trip.status === 'expired') return;
+    if (trip.remainingMs == null || trip.remainingMs > POLL_MS) return;
+    const timer = window.setTimeout(() => void reload(), trip.remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [trip, reload]);
 
   return { trip, setTrip, error, reload };
 }
@@ -76,19 +84,19 @@ export function Trip({ tripId, freshInvite }: { tripId: string; freshInvite: boo
     }
   }, [tripId, trip?.isOrganizer, trip?.status]);
 
+  const expired = trip?.status === 'expired';
+  if (expired || error?.notFound) {
+    return (
+      <div className="card center">
+        <h2 className="place-name">{expired ? 'Время встречи уже наступило' : 'Вылазка не найдена'}</h2>
+        <p className="muted">{expired ? 'Место не выбрали. Можно собрать новую вылазку.' : 'Проверьте ссылку или соберите свою.'}</p>
+        <button className="btn secondary" onClick={() => navigate({ name: 'create' })}>
+          Собрать вылазку
+        </button>
+      </div>
+    );
+  }
   if (!trip) {
-    if (error?.notFound) {
-      // Повтор здесь не поможет: ссылка неверная или вылазку удалили.
-      return (
-        <div className="card center">
-          <h2 className="place-name">Вылазка не найдена</h2>
-          <p className="muted">Проверьте ссылку или соберите свою.</p>
-          <button className="btn secondary" onClick={() => navigate({ name: 'create' })}>
-            Собрать вылазку
-          </button>
-        </div>
-      );
-    }
     return error ? (
       <div className="card center">
         <p>{error.message}</p>
@@ -112,7 +120,7 @@ export function Trip({ tripId, freshInvite }: { tripId: string; freshInvite: boo
           <h1 className="title">{capitalize(trip.startsAtLabel)}</h1>
         </header>
       )}
-      {trip.status === 'collecting' && <Collecting trip={trip} setTrip={setTrip} />}
+      {trip.status === 'collecting' && <Collecting trip={trip} setTrip={setTrip} reload={reload} />}
       {trip.status === 'voting' && (
         <Voting key={trip.round} trip={trip} setTrip={setTrip} reload={reload} />
       )}
@@ -127,7 +135,7 @@ type StepProps = { trip: TripData; setTrip: (t: TripData) => void };
 
 // ---------- 1. Сбор ответов ----------
 
-function Collecting({ trip, setTrip }: StepProps) {
+function Collecting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<TripData | null> }) {
   const share = useShare();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -140,6 +148,7 @@ function Collecting({ trip, setTrip }: StepProps) {
       setTrip(await api.suggest(trip.id, trip.round));
       haptic.success();
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'expired') await reload();
       haptic.error();
       toast(e instanceof ApiError ? e.message : 'Не получилось подобрать места');
     } finally {
@@ -202,7 +211,8 @@ function Collecting({ trip, setTrip }: StepProps) {
       </section>
 
       {trip.isOrganizer ? (
-        <BottomBar hint={n === 0 ? 'Сначала заполните свою анкету' : 'Не обязательно ждать всех — можно начать сейчас'}>
+        <BottomBar hint={trip.round > 0 ? 'Подходящих мест не осталось. Проверьте пожелания' :
+          n === 0 ? 'Сначала заполните свою анкету' : 'Не обязательно ждать всех — можно начать сейчас'}>
           <button className="btn" disabled={n === 0 || busy} onClick={suggest}>
             {busy ? 'Подбираем…' : 'Подобрать места'}
           </button>
@@ -258,7 +268,7 @@ function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<T
           toast(e.message);
         }
       } else {
-        if (e instanceof ApiError && (e.code === 'bad_place' || e.code === 'round_changed')) {
+        if (e instanceof ApiError && ['bad_place', 'round_changed', 'expired', 'not_voting'].includes(e.code)) {
           setChoosing(false);
           await reload();
         }
@@ -274,13 +284,16 @@ function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<T
     <>
       <div className="row between">
         <h2 className="place-name">{tieLeaders ? 'Ничья! Решающий голос за вами' : 'Голосуем'}</h2>
-        {!tieLeaders && (
+        {!tieLeaders && trip.suggestions.length > 0 && (
           <span className="hint">
             проголосовали {voted} из {people}
           </span>
         )}
       </div>
       {tieLeaders && <p className="muted">Выберите одно из лидирующих мест.</p>}
+      {!trip.suggestions.length && <p className="muted">{trip.isOrganizer
+        ? 'Эти места больше не подходят. Нажмите «Другие варианты».'
+        : 'Эти места больше не подходят. Ждём новый подбор от организатора.'}</p>}
 
       {trip.suggestions.map(({ place, voters }) => {
         const mine = trip.myVote === place.id;
@@ -351,7 +364,7 @@ function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<T
         </button>
       )}
 
-      {trip.isOrganizer ? (
+      {trip.suggestions.length > 0 && (trip.isOrganizer ? (
         !tieLeaders && (
           <BottomBar hint={voted === 0 ? 'Пока никто не проголосовал — выбор будет за вами' : undefined}>
             <button className="btn" disabled={!!busy} onClick={() => void run('finish', () => api.finish(trip.id, trip.round))}>
@@ -366,7 +379,7 @@ function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<T
             {trip.organizer?.firstName ?? 'Организатор'} завершит голосование
           </p>
         </BottomBar>
-      )}
+      ))}
     </>
   );
 }

@@ -37,13 +37,14 @@ export interface Answer {
   constraints: string[];
 }
 
-export type TripStatus = 'collecting' | 'voting' | 'decided';
+export type TripStatus = 'collecting' | 'voting' | 'decided' | 'expired';
 
 export interface Trip {
   id: string;
   status: TripStatus;
   round: number;
   startsAt: string;
+  remainingMs: number;
   startsAtLabel: string;
   isOrganizer: boolean;
   organizer: Person | undefined;

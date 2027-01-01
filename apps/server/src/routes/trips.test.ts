@@ -25,7 +25,8 @@ beforeAll(async () => {
     district: 'center',
     address: 'Центр',
     avgCheck: i < 8 ? 0 : 500,
-    features: i < 2 ? ['adults_only'] : i === 2 ? ['age_unverified'] : [],
+    moods: i < 5 ? ['party'] : ['outdoor'],
+    features: i < 2 ? ['adults_only'] : i === 2 ? ['age_unverified'] : i >= 8 ? ['vegetarian_menu'] : [],
   })));
 }, 20000);
 
@@ -51,6 +52,101 @@ async function create() {
   expect((await request(path + '/answer', answer)).status).toBe(200);
   return path;
 }
+
+it('пока подходящих мест нет, ответы можно изменить. При исчерпании вариантов голос сохраняется', async () => {
+  const path = await create();
+  await request(path + '/answer', { ...answer, moods: ['play'] });
+  expect(await request(path + '/suggest', {})).toMatchObject({ status: 409, data: { error: 'no_matches' } });
+  expect((await request(path)).data).toMatchObject({ status: 'collecting', round: 0 });
+  await request(path + '/answer', { ...answer, moods: ['party'] });
+  const first = (await request(path + '/suggest', {})).data;
+  expect(first.suggestions).toHaveLength(5);
+  const placeId = first.suggestions[0].place.id;
+  await request(path + '/vote', { placeId });
+  expect((await request(path + '/suggest', { round: 1 })).data.error).toBe('nothing_left');
+  expect((await request(path)).data).toMatchObject({ status: 'voting', round: 1, myVote: placeId });
+});
+
+it('при позднем ответе заменяет места без нужного меню и не принимает старые голоса', async () => {
+  const path = await create();
+  const first = (await request(path + '/suggest', {})).data;
+  const placeId = first.suggestions[0].place.id;
+  await request(path + '/vote', { placeId });
+  const late = await request(path + '/answer', { ...answer, constraints: ['vegetarian'], round: 1 }, 2);
+  expect(late.data.suggestions).toHaveLength(5);
+  for (const s of late.data.suggestions) expect(s.place.features).toContain('есть вегетарианское меню');
+  expect((await request(path + '/vote', { placeId })).data.error).toBe('bad_place');
+  expect((await request(path + '/finish', { round: 1, placeId })).data.error).toBe('bad_place');
+});
+
+it('несовместимые ответы возвращают компанию к анкетам без потери пожеланий', async () => {
+  const path = await create();
+  await request(path + '/answer', { ...answer, budget: 0 });
+  await request(path + '/suggest', {});
+  const late = await request(path + '/answer', { ...answer, constraints: ['vegetarian'], round: 1 }, 2);
+  expect(late.data).toMatchObject({ status: 'collecting', myAnswer: { constraints: ['vegetarian'] } });
+  expect(late.data.participants).toHaveLength(2);
+  expect((await request(path)).data.myAnswer.budget).toBe(0);
+  expect((await request(path + '/finish', { round: 1 })).status).toBe(409);
+  await request(path + '/answer', { ...answer, budget: 500 });
+  expect((await request(path + '/suggest', { round: late.data.round })).data.status).toBe('voting');
+});
+
+it('старая подборка без подходящих мест не блокирует возвращение к анкетам', async () => {
+  const path = await create();
+  const first = (await request(path + '/suggest', {})).data;
+  const placeId = first.suggestions[0].place.id;
+  await request(path + '/vote', { placeId });
+  // Старая версия могла выдать места без совпадений по настроению.
+  await pg.query("UPDATE trip_answers SET moods = ARRAY['play'] WHERE trip_id = $1", [first.id]);
+  expect((await request(path)).data.suggestions).toEqual([]);
+  expect((await request(path + '/finish', { round: 1 })).status).toBe(409);
+  const next = await request(path + '/suggest', { round: 1 });
+  expect(next.data).toMatchObject({ status: 'collecting', myVote: null, myAnswer: { moods: ['play'] } });
+  expect((await request(path + '/answer', { ...answer, round: 1 }, 2)).data.error).toBe('closed');
+  expect((await request(path + '/answer', answer)).status).toBe(200);
+  expect((await request(path + '/suggest', { round: 1 })).data.status).toBe('collecting');
+  expect((await request(path + '/suggest', { round: next.data.round })).data.status).toBe('voting');
+});
+
+it('нельзя создать вылазку в прошлом', async () => {
+  expect((await request('', { startsAt: new Date(Date.now() - 60000).toISOString() })).data.error).toBe('bad_date');
+});
+
+it.each(['collecting', 'voting', 'decided'])('ровно в момент старта закрывает действия, сохраняет итог (%s)', async (status) => {
+  const path = await create();
+  let placeId = 1;
+  if (status !== 'collecting') {
+    const first = (await request(path + '/suggest', {})).data;
+    placeId = first.suggestions[0].place.id;
+    await request(path + '/vote', { placeId });
+  }
+  if (status === 'decided') await request(path + '/finish', { round: 1 });
+  const startsAt = Date.parse((await request(path)).data.startsAt);
+  const now = vi.spyOn(Date, 'now').mockReturnValue(startsAt - 1);
+  try {
+    expect((await request(path)).data.status).toBe(status);
+    now.mockReturnValue(startsAt);
+    const view = (await request(path)).data;
+    expect(view.remainingMs).toBe(0);
+    if (status === 'decided') {
+      expect(view.status).toBe('decided');
+      expect(view.chosenPlace.id).toBe(placeId);
+      expect((await request(path + '/share/invite', {})).data.error).toBe('decided');
+      return;
+    }
+    expect(view).toMatchObject({ status: 'expired', participants: [], suggestions: [], myAnswer: null, link: null });
+    for (const [action, body] of Object.entries({
+      answer, suggest: {}, vote: { placeId }, finish: {}, 'share/invite': {},
+    })) {
+      expect(await request(path + '/' + action, body)).toMatchObject({ status: 409, data: { error: 'expired' } });
+    }
+    now.mockReturnValue(startsAt + 4 * 3600000);
+    expect((await request(path + '/suggest', {})).data.error).toBe('expired');
+  } finally {
+    now.mockRestore();
+  }
+});
 
 it('опоздавший заполняет анкету, безопасные голоса остаются, недопустимые не побеждают', async () => {
   const path = await create();

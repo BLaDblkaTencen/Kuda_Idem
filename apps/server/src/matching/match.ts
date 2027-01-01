@@ -50,28 +50,15 @@ export interface MatchResult {
   total: number;
   minParticipantScore: number;
   explanation: string;
-  relaxed: RelaxableFilter[];
 }
 
 // Севастополь живёт по московскому времени, без перехода на летнее.
 const CITY_UTC_OFFSET_MIN = 3 * 60;
 // Место должно работать ещё как минимум столько минут после начала встречи.
 const MIN_OPEN_AHEAD_MIN = 60;
-// Насколько можно превысить самый маленький бюджет (со штрафом).
-const BUDGET_TOLERANCE = 1.2;
 // Сколько мест предлагать за раз и сколько из них может быть одного типа (чтобы не пять кафе).
 const DEFAULT_COUNT = 5;
 const MAX_SAME_TYPE = 3;
-
-type RelaxableFilter = 'budget' | 'group_size' | 'constraints';
-// Порядок, в котором ослабляем условия, если подходящих мест нет.
-const RELAX_ORDER: RelaxableFilter[] = ['budget', 'group_size', 'constraints'];
-
-const RELAX_NOTES: Record<RelaxableFilter, string> = {
-  budget: 'дороже бюджета кого-то из компании',
-  group_size: 'может не вместить всю компанию',
-  constraints: 'не учтены чьи-то ограничения',
-};
 
 // ---------- время работы ----------
 
@@ -127,13 +114,11 @@ export function groupBudgetCap(answers: MatchAnswer[]): number | null {
   return budgets.length ? Math.min(...budgets) : null;
 }
 
-/** onlyStrict — проверить только строгие ограничения (например, «мне нет 18»). */
-function violatesConstraints(place: MatchPlace, answers: MatchAnswer[], onlyStrict = false): boolean {
+function violatesConstraints(place: MatchPlace, answers: MatchAnswer[]): boolean {
   return answers.some((a) =>
     a.constraints.some((c) => {
-      const rule = CONSTRAINTS[c as Constraint] as { requires?: Feature; forbids?: readonly Feature[]; strict?: boolean } | undefined;
+      const rule = CONSTRAINTS[c as Constraint] as { requires?: Feature; forbids?: readonly Feature[] } | undefined;
       if (!rule) return false;
-      if (onlyStrict && !rule.strict) return false;
       // Требования к меню не касаются мест без еды (парк, квест, музей).
       if (rule.requires && !place.features.includes(rule.requires) && !place.features.includes('no_food')) return true;
       if (rule.forbids?.some((feature) => place.features.includes(feature))) return true;
@@ -157,25 +142,21 @@ export function participantScore(place: MatchPlace, answer: MatchAnswer): number
   return moodScore * 2 + districtScore;
 }
 
-function passesFilters(
-  place: MatchPlace,
-  answers: MatchAnswer[],
-  startsAt: Date,
-  relaxed: Set<RelaxableFilter>,
-): boolean {
-  if (!isOpenAt(place.hours, startsAt)) return false;
-  if (!inSeason(place.season, startsAt)) return false;
+/** Одни условия для нового раунда, замены мест и проверки перед голосованием. */
+export function groupFilter(answers: MatchAnswer[], startsAt: Date) {
   const cap = groupBudgetCap(answers);
-  if (!relaxed.has('budget') && cap !== null && place.avgCheck > cap * BUDGET_TOLERANCE) return false;
-  if (!relaxed.has('group_size') && place.maxGroupSize < Math.max(1, answers.length)) return false;
-  // Строгие ограничения («мне нет 18») действуют всегда, остальные можно ослабить.
-  if (violatesConstraints(place, answers, relaxed.has('constraints'))) return false;
-  return true;
+  const moods = new Set(answers.flatMap((a) => a.moods));
+  return (place: MatchPlace): boolean => {
+    if (moods.size && !place.moods.some((m) => moods.has(m))) return false;
+    if (cap !== null && place.avgCheck > cap) return false;
+    if (place.maxGroupSize < answers.length || violatesConstraints(place, answers)) return false;
+    return isOpenAt(place.hours, startsAt) && inSeason(place.season, startsAt);
+  };
 }
 
 // ---------- объяснение ----------
 
-function explain(place: MatchPlace, answers: MatchAnswer[], relaxed: RelaxableFilter[]): string {
+function explain(place: MatchPlace, answers: MatchAnswer[]): string {
   const parts: string[] = [];
   const cap = groupBudgetCap(answers);
 
@@ -197,7 +178,6 @@ function explain(place: MatchPlace, answers: MatchAnswer[], relaxed: RelaxableFi
   const allFit = answers.every((a) => districtFits(a.districts, place.district));
   parts.push(allFit && answers.some((a) => a.districts.length > 0) ? `${districtLabel}, удобно всем` : districtLabel);
 
-  for (const r of relaxed) parts.push(`не совпало: ${RELAX_NOTES[r]}`);
   return parts.join(' · ');
 }
 
@@ -207,23 +187,12 @@ export function matchPlaces(input: MatchInput): MatchResult[] {
   const { places, answers, startsAt } = input;
   const count = input.count ?? DEFAULT_COUNT;
   const exclude = new Set(input.excludePlaceIds ?? []);
-  const cap = groupBudgetCap(answers);
-  const pool = places.filter((p) => !exclude.has(p.id) && (cap !== 0 || p.avgCheck === 0));
-
-  // Ослабляем условия по одному, пока не наберётся хоть одно место.
-  const relaxed = new Set<RelaxableFilter>();
-  let candidates = pool.filter((p) => passesFilters(p, answers, startsAt, relaxed));
-  for (const filter of RELAX_ORDER) {
-    if (candidates.length > 0) break;
-    if (filter === 'budget' && cap === 0) continue;
-    relaxed.add(filter);
-    candidates = pool.filter((p) => passesFilters(p, answers, startsAt, relaxed));
-  }
+  const allowed = groupFilter(answers, startsAt);
+  const candidates = places.filter((p) => !exclude.has(p.id) && allowed(p));
 
   const scored = candidates.map((place) => {
     const perUser = answers.map((a) => participantScore(place, a));
-    const overBudget = cap !== null && place.avgCheck > cap ? 1 : 0;
-    const total = perUser.reduce((s, x) => s + x, 0) - overBudget;
+    const total = perUser.reduce((s, x) => s + x, 0);
     const minParticipantScore = perUser.length ? Math.min(...perUser) : 0;
     return { place, total, minParticipantScore };
   });
@@ -249,12 +218,10 @@ export function matchPlaces(input: MatchInput): MatchResult[] {
     picked.push(s);
   }
 
-  const relaxedList = [...relaxed];
   return picked.map((s) => ({
     placeId: s.place.id,
     total: s.total,
     minParticipantScore: s.minParticipantScore,
-    explanation: explain(s.place, answers, relaxedList),
-    relaxed: relaxedList,
+    explanation: explain(s.place, answers),
   }));
 }

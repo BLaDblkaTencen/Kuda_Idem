@@ -65,13 +65,12 @@ export const FEATURES = {
 export type Feature = keyof typeof FEATURES;
 
 // Ограничения участника: место либо обязано иметь тег, либо не должно его иметь.
-// strict — правило не ослабляется никогда, даже если без него не подобрать ни одного места.
 export const CONSTRAINTS = {
   vegetarian: { label: 'вегетарианец', requires: 'vegetarian_menu' },
   no_alcohol: { label: 'не пью', requires: 'non_alcoholic_menu' },
-  under_18: { label: 'мне нет 18', forbids: ['adults_only', 'age_unverified'], strict: true },
+  under_18: { label: 'мне нет 18', forbids: ['adults_only', 'age_unverified'] },
   no_hookah: { label: 'без кальяна', forbids: ['hookah'] },
-} as const satisfies Record<string, { label: string; requires?: Feature; forbids?: readonly Feature[]; strict?: boolean }>;
+} as const satisfies Record<string, { label: string; requires?: Feature; forbids?: readonly Feature[] }>;
 export type Constraint = keyof typeof CONSTRAINTS;
 export const CONSTRAINT_KEYS = Object.keys(CONSTRAINTS) as Constraint[];
 

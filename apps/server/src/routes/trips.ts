@@ -15,7 +15,7 @@ import {
   type Mood,
 } from '../domain/constants.js';
 import { formatTripDate, yandexMapsLink } from '../domain/format.js';
-import { groupBudgetCap, matchPlaces } from '../matching/match.js';
+import { groupFilter, matchPlaces, type MatchAnswer } from '../matching/match.js';
 import { requireUser } from '../http/auth.js';
 import { fail, INVALID_JSON, readJson, type AppEnv } from '../http/types.js';
 import { track } from '../analytics.js';
@@ -26,8 +26,12 @@ import { placeGoTo } from '../domain/place-name.js';
 import { placeCard } from './places.js';
 
 const MAX_DAYS_AHEAD = 30;
-// Насколько время встречи может быть в прошлом — запас на неточные часы телефона.
-const PAST_TOLERANCE_MS = 5 * 60_000;
+
+function expired(trip: Trip): boolean {
+  return trip.status !== 'decided' && trip.startsAt.getTime() <= Date.now();
+}
+
+const expiredError = (c: Context) => fail(c, 409, 'expired', 'Время встречи уже наступило');
 
 const createTripBody = z.object({ startsAt: z.iso.datetime({ offset: true }) });
 
@@ -66,11 +70,14 @@ async function loadTrip(id: string): Promise<Trip | undefined> {
 
 // Все четыре изменения вылазки сначала блокируют одну и ту же строку.
 // После ожидания читаем актуальные ответы и голоса внутри этой же транзакции.
-async function withLockedTrip<T>(id: string, work: (tx: Tx, trip: Trip) => Promise<T>) {
+async function withLockedTrip<T>(c: Context, id: string, work: (tx: Tx, trip: Trip) => Promise<T>) {
   if (!tripId.safeParse(id).success) return undefined;
   return transaction(async (tx) => {
     const [trip] = await tx.select().from(trips).where(eq(trips.id, id)).for('update');
-    return trip ? work(tx, trip) : undefined;
+    if (!trip) return undefined;
+    // Проверяем после ожидания блокировки: за это время встреча могла начаться.
+    if (expired(trip)) return { error: expiredError(c) };
+    return work(tx, trip);
   });
 }
 
@@ -96,17 +103,14 @@ function ageSensitive(place: Place) {
   return CONSTRAINTS.under_18.forbids.some((feature) => place.features.includes(feature));
 }
 
-// Действует и для уже открытых раундов, если после обновления каталога
-// у места появилась отметка о возрасте.
-function strictFilter(answers: { budget: number | null; constraints: string[] }[]) {
-  const free = answers.some((a) => a.budget === 0);
-  const minors = answers.some((a) => a.constraints.includes('under_18'));
-  return ({ place }: { place: Place }) => (!minors || !ageSensitive(place)) && (!free || place.avgCheck === 0);
+function strictFilter(answers: MatchAnswer[], startsAt: Date) {
+  const allowed = groupFilter(answers, startsAt);
+  return ({ place }: { place: Place }) => place.isActive && allowed(place);
 }
 
 async function votingOptions(tx: Tx, trip: Trip, userId: number) {
   const answers = await tx.select().from(tripAnswers).where(eq(tripAnswers.tripId, trip.id));
-  const options = (await currentSuggestions(trip, tx)).filter(strictFilter(answers));
+  const options = (await currentSuggestions(trip, tx)).filter(strictFilter(answers, trip.startsAt));
   const needsSurvey = !answers.some((a) => a.userId === userId) && options.some(({ place }) => ageSensitive(place));
   return { options, needsSurvey };
 }
@@ -117,6 +121,19 @@ function participants<T extends { id: number }>(answered: T[], voted: T[]): T[] 
 
 /** Всё, что нужно экрану вылазки, одним ответом. */
 async function tripView(trip: Trip, userId: number) {
+  const info = {
+    id: trip.id,
+    round: trip.round,
+    startsAt: trip.startsAt.toISOString(),
+    startsAtLabel: formatTripDate(trip.startsAt),
+    isOrganizer: trip.organizerId === userId,
+  };
+  if (expired(trip)) {
+    return {
+      ...info, status: 'expired', remainingMs: 0, participants: [], suggestions: [],
+      needsSurvey: false, myAnswer: null, myVote: null, chosenPlace: null, link: null,
+    };
+  }
   const [organizer, answers, current, votesInDb, chosen, link] = await Promise.all([
     db.query.users.findFirst({ where: eq(users.id, trip.organizerId) }),
     db
@@ -136,16 +153,13 @@ async function tripView(trip: Trip, userId: number) {
 
   const mine = answers.find((a) => a.user.id === userId)?.answer;
   const suggestions = trip.status === 'voting'
-    ? current.filter(strictFilter(answers.map((a) => a.answer)))
+    ? current.filter(strictFilter(answers.map((a) => a.answer), trip.startsAt))
     : current;
   const allVotes = votesInDb.filter((v) => suggestions.some((s) => s.place.id === v.placeId));
   return {
-    id: trip.id,
+    ...info,
     status: trip.status,
-    round: trip.round,
-    startsAt: trip.startsAt.toISOString(),
-    startsAtLabel: formatTripDate(trip.startsAt),
-    isOrganizer: trip.organizerId === userId,
+    remainingMs: Math.max(0, trip.startsAt.getTime() - Date.now()),
     organizer: organizer && person(organizer),
     participants: participants(answers.map((a) => person(a.user)), allVotes.map((v) => person(v.user))),
     needsSurvey: trip.status === 'voting' && !mine && suggestions.some(({ place }) => ageSensitive(place)),
@@ -172,7 +186,7 @@ tripRoutes.post('/', async (c) => {
   if (!body) return fail(c, 400, 'bad_request', 'Укажите дату и время встречи');
   const startsAt = new Date(body.startsAt);
   const now = Date.now();
-  if (startsAt.getTime() < now - PAST_TOLERANCE_MS || startsAt.getTime() > now + MAX_DAYS_AHEAD * 86_400_000) {
+  if (startsAt.getTime() <= now || startsAt.getTime() > now + MAX_DAYS_AHEAD * 86_400_000) {
     return fail(c, 400, 'bad_date', `Дата должна быть в ближайшие ${MAX_DAYS_AHEAD} дней`);
   }
   const [trip] = await db.insert(trips).values({ id: nanoid(10), organizerId: user.id, startsAt }).returning();
@@ -186,7 +200,7 @@ tripRoutes.get('/:id', async (c) => {
   const id = c.req.param('id');
   const trip = await loadTrip(id);
   if (!trip) return fail(c, 404, 'not_found', 'Вылазка не найдена');
-  if (trip.organizerId !== user.id) await track('trip_opened', { userId: user.id, tripId: id });
+  if (!expired(trip) && trip.organizerId !== user.id) await track('trip_opened', { userId: user.id, tripId: id });
   return c.json(await tripView(trip, user.id));
 });
 
@@ -196,11 +210,21 @@ async function hasAnswer(tx: Tx, tripId: string, userId: number) {
   return rows.length > 0;
 }
 
+// Все варианты недействительны. Сохраняем анкеты и меняем номер раунда,
+// чтобы запоздавшие запросы с экрана голосования не запустили подбор заново.
+async function reopenSurvey(tx: Tx, trip: Trip) {
+  await tx.delete(votes).where(eq(votes.tripId, trip.id));
+  await tx.delete(tripSuggestions).where(eq(tripSuggestions.tripId, trip.id));
+  const [updated] = await tx.update(trips).set({ status: 'collecting', round: trip.round + 1 })
+    .where(eq(trips.id, trip.id)).returning();
+  return updated!;
+}
+
 // Опоздавший заполняет анкету один раз. Сохраняем подходящие места и голоса,
 // пересматриваем только то, что нарушает строгие условия.
 async function applyLateAnswer(tx: Tx, trip: Trip) {
   const answers = await tx.select().from(tripAnswers).where(eq(tripAnswers.tripId, trip.id));
-  const allowed = strictFilter(answers);
+  const allowed = strictFilter(answers, trip.startsAt);
   const current = await currentSuggestions(trip, tx);
   const rejected = current.filter((s) => !allowed(s));
   if (!rejected.length) return;
@@ -219,7 +243,7 @@ async function applyLateAnswer(tx: Tx, trip: Trip) {
   let replacements = pick(shown.map((s) => s.id));
   if (!kept.length && !replacements.length) {
     replacements = pick([]);
-    if (!replacements.length) throw new Error('В каталоге нет подходящих мест для замены');
+    if (!replacements.length) return reopenSurvey(tx, trip);
     await tx.delete(tripSuggestions).where(and(eq(tripSuggestions.tripId, trip.id),
       inArray(tripSuggestions.placeId, replacements.map((r) => r.placeId))));
   }
@@ -239,11 +263,11 @@ tripRoutes.put('/:id/answer', async (c) => {
   const id = c.req.param('id');
   const body = await parseBody(c, answerBody);
   if (!body) return fail(c, 400, 'bad_request', 'Проверьте ответы анкеты');
-  const result = await withLockedTrip(id, async (tx, trip) => {
+  const result = await withLockedTrip(c, id, async (tx, trip) => {
     if (trip.status === 'decided' || (trip.status === 'voting' && await hasAnswer(tx, id, user.id))) {
       return { error: fail(c, 409, 'closed', 'Изменить ответ уже нельзя — вернитесь к вылазке') };
     }
-    if (trip.status === 'voting' && body.round !== trip.round) {
+    if ((trip.status === 'voting' || body.round !== undefined) && body.round !== trip.round) {
       return { error: fail(c, 409, 'closed', 'Подборка изменилась. Откройте анкету заново') };
     }
     const { district, districts, round, ...rest } = body;
@@ -256,8 +280,8 @@ tripRoutes.put('/:id/answer', async (c) => {
       .insert(tripAnswers)
       .values({ tripId: id, userId: user.id, ...values })
       .onConflictDoUpdate({ target: [tripAnswers.tripId, tripAnswers.userId], set: values });
-    if (trip.status === 'voting') await applyLateAnswer(tx, trip);
-    return { trip, values };
+    const reopened = trip.status === 'voting' ? await applyLateAnswer(tx, trip) : undefined;
+    return { trip: reopened ?? trip, values };
   });
   if (!result) return fail(c, 404, 'not_found', 'Вылазка не найдена');
   if (result.error) return result.error;
@@ -274,7 +298,7 @@ tripRoutes.post('/:id/suggest', async (c) => {
   if (!body) return fail(c, 400, 'bad_request', 'Некорректный запрос');
   // Старые клиенты не присылают номер раунда с экрана.
   const expected = body.round ?? (await loadTrip(id))?.round;
-  const result = await withLockedTrip(id, async (tx, trip) => {
+  const result = await withLockedTrip(c, id, async (tx, trip) => {
     if (trip.organizerId !== user.id) return { error: fail(c, 403, 'forbidden', 'Подбор запускает организатор') };
     if (trip.status === 'decided') return { error: fail(c, 409, 'decided', 'Место уже выбрано') };
 
@@ -297,10 +321,15 @@ tripRoutes.post('/:id/suggest', async (c) => {
       excludePlaceIds: shown.map((s) => s.placeId),
     });
     if (results.length === 0) {
-      if (groupBudgetCap(answers) === 0) {
-        return { error: fail(c, 409, 'nothing_left', 'Других бесплатных мест нет. Выберите из текущих вариантов') };
+      const voting = trip.status === 'voting';
+      // После обновления каталога или правил все места старого раунда могли стать недоступны.
+      if (voting && !(await currentSuggestions(trip, tx)).some(strictFilter(answers, trip.startsAt))) {
+        return { trip: await reopenSurvey(tx, trip) };
       }
-      return { error: fail(c, 409, 'nothing_left', 'Подходящих мест больше нет — попробуйте изменить время') };
+      const message = voting
+        ? 'Других подходящих мест нет. Текущие варианты и голоса сохранены'
+        : 'Нет мест под выбранное настроение, бюджет и условия. Попробуйте изменить ответы';
+      return { error: fail(c, 409, voting ? 'nothing_left' : 'no_matches', message) };
     }
 
     const round = trip.round + 1;
@@ -318,7 +347,7 @@ tripRoutes.post('/:id/suggest', async (c) => {
   await track(round === 1 ? 'suggestions_generated' : 'more_options_requested', {
     userId: user.id,
     tripId: id,
-    props: { round, answers: answerCount, placeIds: results.map((r) => r.placeId), relaxed: results[0]?.relaxed },
+    props: { round, answers: answerCount, placeIds: results.map((r) => r.placeId) },
   });
   return c.json(await tripView(result.trip, user.id));
 });
@@ -329,7 +358,7 @@ tripRoutes.post('/:id/vote', async (c) => {
   const id = c.req.param('id');
   const body = await parseBody(c, voteBody);
   if (!body) return fail(c, 400, 'bad_request', 'Выберите место');
-  const result = await withLockedTrip(id, async (tx, trip) => {
+  const result = await withLockedTrip(c, id, async (tx, trip) => {
     if (trip.status !== 'voting') return { error: fail(c, 409, 'not_voting', 'Сейчас голосование не идёт') };
 
     const { options, needsSurvey } = await votingOptions(tx, trip, user.id);
@@ -357,7 +386,7 @@ tripRoutes.post('/:id/finish', async (c) => {
   const id = c.req.param('id');
   const body = await parseBody(c, finishBody);
   if (!body) return fail(c, 400, 'bad_request', 'Некорректный запрос');
-  const result = await withLockedTrip(id, async (tx, trip) => {
+  const result = await withLockedTrip(c, id, async (tx, trip) => {
     if (trip.organizerId !== user.id) return { error: fail(c, 403, 'forbidden', 'Завершает организатор') };
     // Повторное нажатие после завершения — просто показываем итог, без ошибки и без новой рассылки.
     if (trip.status === 'decided') return { trip };
@@ -457,6 +486,8 @@ tripRoutes.post('/:id/share/invite', async (c) => {
   const id = c.req.param('id');
   const trip = await loadTrip(id);
   if (!trip) return fail(c, 404, 'not_found', 'Вылазка не найдена');
+  if (expired(trip)) return expiredError(c);
+  if (trip.status === 'decided') return fail(c, 409, 'decided', 'Место уже выбрано');
   const link = await tripLink(id);
   if (!link) return fail(c, 503, 'bot_disabled', 'Бот не подключён');
   const messageId = await prepareShareMessage(user.id, {

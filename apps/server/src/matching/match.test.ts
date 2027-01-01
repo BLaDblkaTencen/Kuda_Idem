@@ -15,7 +15,6 @@ const places: MatchPlace[] = TEST_PLACES.map((p, i) => ({
   season: p.season ?? 'all_year',
 }));
 const byName = (part: string) => places.find((p) => p.name.includes(part))!;
-const names = (ids: number[]) => ids.map((id) => places.find((p) => p.id === id)!.name);
 
 // Пятница, 20 ноября 2026, 19:00 по Севастополю (= 16:00 UTC).
 const FRIDAY_EVENING = new Date('2026-11-20T16:00:00Z');
@@ -142,16 +141,35 @@ describe('matchPlaces', () => {
     expect(overlap).toHaveLength(0);
   });
 
-  it('если ничего не подходит, ослабляет условие и честно пишет об этом', () => {
-    const tiny: MatchPlace[] = [byName('Бар «Демо»')];
-    const res = matchPlaces({
-      places: tiny,
-      answers: [answer({ budget: 500 })],
+  it('«потусить» в Балаклаве за 500 ₽ не заменяется прогулкой или дорогим баром', () => {
+    const park = { ...places[0]!, id: 1, district: 'balaklava', moods: ['outdoor'], avgCheck: 0, hours: null };
+    const club = { ...park, id: 2, district: 'center', moods: ['party'], avgCheck: 501 };
+    const input = {
+      answers: [answer({ budget: 500, moods: ['party'], districts: ['balaklava'] }), answer()],
       startsAt: FRIDAY_EVENING,
-    });
-    expect(names(res.map((r) => r.placeId))).toEqual(['Бар «Демо»']);
-    expect(res[0]!.relaxed).toEqual(['budget']);
-    expect(res[0]!.explanation).toContain('не совпало');
+    };
+    expect(matchPlaces({ ...input, places: [park, club] })).toEqual([]);
+    const match = { ...club, avgCheck: 500 };
+    expect(matchPlaces({ ...input, places: [park, match] }).map((r) => r.placeId)).toEqual([2]);
+    expect(matchPlaces({ ...input, places: [{ ...match, maxGroupSize: 1 }] })).toEqual([]);
+  });
+
+  it('для разных настроений подходит любое выбранное, пропуск не добавляет посторонних мест', () => {
+    const pool = ['party', 'outdoor', 'play'].map((mood, id) => ({
+      ...places[0]!, id, moods: [mood], hours: null, maxGroupSize: 10,
+    }));
+    const answers = [answer({ moods: ['party'] }), answer({ moods: ['play'] }), answer()];
+    const ids = matchPlaces({ places: pool, answers, startsAt: FRIDAY_EVENING }).map((r) => r.placeId);
+    expect(ids.sort()).toEqual([0, 2]);
+  });
+
+  it.each(['vegetarian', 'no_alcohol', 'no_hookah'])('не отменяет %s при нехватке мест', (constraint) => {
+    const input = {
+      places: [{ ...places[0]!, features: ['hookah'], hours: null, maxGroupSize: 5 }],
+      startsAt: FRIDAY_EVENING,
+    };
+    expect(matchPlaces({ ...input, answers: [answer(), answer()] })).toHaveLength(1);
+    expect(matchPlaces({ ...input, answers: [answer(), answer({ constraints: [constraint] })] })).toEqual([]);
   });
 
   it('правило «мне нет 18» не ослабляется, даже если иначе мест нет', () => {
@@ -159,11 +177,6 @@ describe('matchPlaces', () => {
     expect(adultsOnly.length).toBeGreaterThan(0);
     const res = matchPlaces({ places: adultsOnly, answers: [answer({ constraints: ['under_18'] })], startsAt: FRIDAY_EVENING });
     expect(res).toEqual([]);
-    // а нестрогое ограничение ослабляется, если без этого ничего не подобрать
-    const noVeg = places.filter((p) => !p.features.includes('vegetarian_menu') && !p.features.includes('adults_only'));
-    const relaxed = matchPlaces({ places: noVeg, answers: [answer({ constraints: ['vegetarian'] })], startsAt: FRIDAY_EVENING });
-    expect(relaxed.length).toBeGreaterThan(0);
-    expect(relaxed[0]!.relaxed).toContain('constraints');
   });
 
   it('предпочитает район участников', () => {
@@ -194,7 +207,6 @@ describe('matchPlaces', () => {
     const park: MatchPlace = { ...places[0]!, id: 999, features: ['no_food'], hours: null, season: 'all_year', maxGroupSize: 30 };
     const veg = matchPlaces({ places: [park], answers: [answer({ constraints: ['vegetarian', 'no_alcohol'] })], startsAt: FRIDAY_EVENING });
     expect(veg.map((r) => r.placeId)).toEqual([999]);
-    expect(veg[0]!.relaxed).toEqual([]);
     const adults: MatchPlace = { ...park, features: ['no_food', 'adults_only'] };
     expect(matchPlaces({ places: [adults], answers: [answer({ constraints: ['under_18'] })], startsAt: FRIDAY_EVENING })).toEqual([]);
   });

@@ -21,12 +21,16 @@ export function Survey({ tripId }: { tripId: string }) {
 
   useEffect(() => {
     let cancelled = false;
+    let timer: number | undefined;
     Promise.all([dictCache ?? api.dictionaries(), api.getTrip(tripId)])
       .then(([d, trip]) => {
         if (cancelled) return;
         dictCache = d;
         setDict(d);
-        if (trip.status === 'decided' || (trip.status === 'voting' && trip.myAnswer)) return back();
+        if (trip.status === 'expired' || trip.status === 'decided' || (trip.status === 'voting' && trip.myAnswer)) return back();
+        if (trip.remainingMs != null && trip.remainingMs <= 2_147_483_647) {
+          timer = window.setTimeout(back, trip.remainingMs);
+        }
         if (trip.status === 'voting') setRound(trip.round);
         if (trip.myAnswer) {
           setAnswer(trip.myAnswer);
@@ -37,6 +41,7 @@ export function Survey({ tripId }: { tripId: string }) {
       .catch((e) => setError(e instanceof ApiError ? e.message : 'Не удалось загрузить анкету'));
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [tripId]);
 
@@ -52,7 +57,7 @@ export function Survey({ tripId }: { tripId: string }) {
       await askWriteAccess(); // чтобы бот прислал карточку с итогом
       back();
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'closed') {
+      if (e instanceof ApiError && (e.code === 'closed' || e.code === 'expired')) {
         toast(e.message);
         return back();
       }
@@ -70,7 +75,7 @@ export function Survey({ tripId }: { tripId: string }) {
       <header className="stack">
         <h1 className="title">Ваши пожелания</h1>
         <p className="subtitle">{round
-          ? 'Голосование уже идёт. «Мне нет 18» и «бесплатно» учтём сразу, остальные пожелания — при следующем подборе.'
+          ? 'Голосование уже идёт. Сразу проверим, подходят ли места под ваши условия. Если мест не останется, все смогут изменить ответы.'
           : '3 коротких вопроса. Остальные не увидят ваши ответы — только общий подбор.'}</p>
       </header>
 
