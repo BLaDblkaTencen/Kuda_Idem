@@ -55,7 +55,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кофейня в центре: кофе, боулы, выпечка, завтраки. Можно посидеть с ноутбуком, есть столики на улице.",
     "website": "surfcoffee.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -113,7 +113,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кофейня-йогуртерия в Артбухте: кофе, йогуртовое мороженое, десерты своего производства, панорамный вид.",
     "website": "tombee.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -170,7 +170,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Пиццерия сети: пицца, паста, салаты, бизнес-ланч. Летняя веранда, до 80 мест.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -227,7 +227,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Ночной бар с танцами и афтепати по выходным, кальян со скидкой до 23:00.",
     "website": "sevastopol.nebar.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -284,7 +284,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Пивоварня и чешский ресторан: своё пиво, около 100 блюд чешской кухни, спортивные трансляции.",
     "website": "pivovarnj.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -342,7 +342,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Рестобар со средиземноморской кухней и морепродуктами, вид на море, летняя веранда.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -366,7 +366,8 @@ export const PLACES: NewPlace[] = [
       "dance_floor",
       "board_games",
       "non_alcoholic_menu",
-      "big_tables"
+      "big_tables",
+      "age_unverified"
     ],
     "maxGroupSize": 15,
     "hours": [
@@ -402,7 +403,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Поющее кафе (караоке) с танцполом, VIP-залом и настольными играми, до 200 мест.",
     "website": "molodostcafe.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -458,7 +459,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Столовая: домашняя еда, бизнес-ланч от 350 ₽, до 60 мест.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -515,7 +516,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Бар-маркет на Северной: гриль, бургеры, шашлык, разливное пиво, танцпол и спортивные трансляции.",
     "website": "green-beer.qr-cafe.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -571,7 +572,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Пиццерия: пицца, в том числе римская, шаурма, бизнес-ланч. До 40 мест.",
     "website": "puffinpizza.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -628,7 +629,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кафе-бар с азиатской и европейской кухней, завтраки, летняя веранда, до 70 мест.",
     "website": "perebarshi.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -685,7 +686,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кофе-бар: кофе, смузи, лимонады, вок и боулы, столики на улице.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -746,7 +747,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Лаундж-кафе: пицца, бургеры, фалафель, настольные игры, танцпол и вечеринки по выходным.",
     "website": "mestocafe.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -802,7 +803,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кафе с мясом на гриле: шашлык, стейки, бургеры, пицца. Летняя веранда, до 70 мест.",
     "website": "fry-meat.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -861,7 +862,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кафе у пляжа Омега: восточная и европейская кухня, живая музыка, танцпол, панорамный вид.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -918,7 +919,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Ресторан на набережной Балаклавы: шашлык, мидии, устрицы, летняя веранда с панорамным видом.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -973,7 +974,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Бильярдный клуб с баром и спортивными трансляциями.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1033,7 +1034,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кафе на двух этажах: итальянская и европейская кухня, суши, завтраки, танцпол, до 150 мест.",
     "website": "etazhicafe.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1088,7 +1089,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кинотеатр в центре города.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1145,7 +1146,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Антикафе: общий зал, игровые приставки, настольные игры.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1200,7 +1201,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кинотеатр в торговом центре «Муссон»: новые фильмы, рядом фудкорт.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1255,7 +1256,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кинотеатр на проспекте Острякова, билеты от 300 до 600 ₽.",
     "website": "filmotekasev.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1312,7 +1313,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Бар с европейской кухней: пицца, бургеры, стейки, вок, спортивные трансляции. До 70 мест.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1365,7 +1366,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Картинг: заезд 10 минут — 1000 ₽, есть двойные карты для взрослого с ребёнком.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1393,7 +1394,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Главный бульвар города у моря: Памятник затопленным кораблям, набережная, закаты.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1420,7 +1421,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Парк на холме в центре: аллеи, Панорама, колесо обозрения и карусели.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1448,7 +1449,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Большой парк у моря на Гагаринском: аллеи, фонтаны, выход к пляжу.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1476,7 +1477,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Парк у моря на Северной стороне: велодорожки, скейт-парк, площадка для воркаута.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1532,7 +1533,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Мемориальный комплекс на холме: парк, Вечный огонь, вид на город и бухты.",
     "website": "sevmuseum.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1559,7 +1560,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Парк в балке на Корабельной стороне.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1587,7 +1588,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Прогулка вдоль Балаклавской бухты: яхты, кафе, вид на Чембало.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1615,7 +1616,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Руины генуэзской крепости на скале над бухтой: подъём и виды на море.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1673,7 +1674,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Гастробар с панорамным видом: итальянская и европейская кухня, завтраки, живая музыка и танцпол.",
     "website": "braunisev.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1729,7 +1730,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Бар с живой музыкой, танцполом и спортивными трансляциями.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1785,7 +1786,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кафе, где завтраки подают весь день: итальянская и европейская кухня, можно с ноутбуком.",
     "website": "bolshe.cafe",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1842,7 +1843,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Антикафе: общий зал, игровые приставки и настольные игры.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1899,7 +1900,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кальянная в центре, с пятницы по понедельник работает круглосуточно.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -1956,7 +1957,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Кальянная-лаунж с большим выбором табака, кальян от 1400 ₽.",
     "website": "hookah-sevastopol.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -2011,7 +2012,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Арена виртуальной реальности: командные VR-игры.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -2066,7 +2067,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Квест-комната: нужно выбраться за час, решая головоломки.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -2122,7 +2123,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Парк аттракционов: верёвочный парк, батуты, VR, лазерный лабиринт, тир, колесо обозрения.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -2178,7 +2179,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Домашнее кафе: пельмени, вареники, супы, бизнес-ланч от 350 ₽. До 15 мест.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -2207,7 +2208,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Антикинотеатр: свой зал для компании, фильмы, караоке и настольные игры.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -2266,7 +2267,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Пивной ресторан: бизнес-ланч, спортивные трансляции, живая музыка, танцпол, настольные игры. До 80 мест.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -2321,7 +2322,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Клуб симрейсинга: гоночные симуляторы с рулём и педалями.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -2376,7 +2377,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Чебуречная: чебуреки, шашлык, лагман, летняя веранда. До 50 мест.",
     "website": "cheburka70.ru",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -2432,7 +2433,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Семейное кафе: пицца, бургеры, паста, завтраки. До 20 мест.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -2487,7 +2488,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Квест-шоу с актёрами в Балаклаве.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -2543,7 +2544,7 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Военно-исторический музей в старинной береговой батарее у бухты.",
     "website": "muzey-sevastopol.com",
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   },
@@ -2598,11 +2599,11 @@ export const PLACES: NewPlace[] = [
     "season": "all_year",
     "description": "Шаурма, бургеры, рамен, вок и суши — быстро и недорого. До 70 мест.",
     "website": null,
-    "verifiedAt": "2026-11-18",
+    "verifiedAt": "2027-01-01",
     "isTestData": false,
     "isActive": true
   }
 ];
 
 // Отпечаток таблицы: сервер синхронизирует места с базой, только когда он изменился.
-export const PLACES_VERSION = '8e6384f8bf567b16';
+export const PLACES_VERSION = '2d5f513464c073c9';

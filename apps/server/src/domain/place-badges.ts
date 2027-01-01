@@ -83,6 +83,7 @@ export function placeTags(
   const tags: string[] = [];
   if (p.avgCheck === 0) tags.push('бесплатно');
   if (p.features.includes('adults_only')) tags.push('18+');
+  if (p.features.includes('age_unverified')) tags.push('возраст уточнить');
   const extra = FEATURE_TAGS.filter(([f]) => p.features.includes(f)).map(([, label]) => label);
   if (p.moods.includes('outdoor') && !extra.length) extra.push('🌳 на воздухе');
   tags.push(...extra.slice(0, 3));

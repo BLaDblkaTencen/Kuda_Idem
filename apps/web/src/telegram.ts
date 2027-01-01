@@ -33,6 +33,7 @@ const tg: TgWebApp | undefined = window.Telegram?.WebApp;
 export const inTelegram = Boolean(tg?.initData);
 export const initData = tg?.initData ?? '';
 export const startParam = tg?.initDataUnsafe.start_param;
+export const telegramUserId = tg?.initDataUnsafe.user?.id;
 
 export function initTelegram(): void {
   if (!inTelegram || !tg) return;

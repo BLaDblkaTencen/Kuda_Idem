@@ -41,6 +41,7 @@ export interface MatchInput {
   answers: MatchAnswer[];
   startsAt: Date;
   excludePlaceIds?: number[];
+  retainedTypes?: string[];
   count?: number;
 }
 
@@ -130,12 +131,12 @@ export function groupBudgetCap(answers: MatchAnswer[]): number | null {
 function violatesConstraints(place: MatchPlace, answers: MatchAnswer[], onlyStrict = false): boolean {
   return answers.some((a) =>
     a.constraints.some((c) => {
-      const rule = CONSTRAINTS[c as Constraint] as { requires?: Feature; forbids?: Feature; strict?: boolean } | undefined;
+      const rule = CONSTRAINTS[c as Constraint] as { requires?: Feature; forbids?: readonly Feature[]; strict?: boolean } | undefined;
       if (!rule) return false;
       if (onlyStrict && !rule.strict) return false;
       // Требования к меню не касаются мест без еды (парк, квест, музей).
       if (rule.requires && !place.features.includes(rule.requires) && !place.features.includes('no_food')) return true;
-      if (rule.forbids && place.features.includes(rule.forbids)) return true;
+      if (rule.forbids?.some((feature) => place.features.includes(feature))) return true;
       return false;
     }),
   );
@@ -206,14 +207,15 @@ export function matchPlaces(input: MatchInput): MatchResult[] {
   const { places, answers, startsAt } = input;
   const count = input.count ?? DEFAULT_COUNT;
   const exclude = new Set(input.excludePlaceIds ?? []);
-  const pool = places.filter((p) => !exclude.has(p.id));
   const cap = groupBudgetCap(answers);
+  const pool = places.filter((p) => !exclude.has(p.id) && (cap !== 0 || p.avgCheck === 0));
 
   // Ослабляем условия по одному, пока не наберётся хоть одно место.
   const relaxed = new Set<RelaxableFilter>();
   let candidates = pool.filter((p) => passesFilters(p, answers, startsAt, relaxed));
   for (const filter of RELAX_ORDER) {
     if (candidates.length > 0) break;
+    if (filter === 'budget' && cap === 0) continue;
     relaxed.add(filter);
     candidates = pool.filter((p) => passesFilters(p, answers, startsAt, relaxed));
   }
@@ -238,6 +240,7 @@ export function matchPlaces(input: MatchInput): MatchResult[] {
   // Разнообразие: не больше MAX_SAME_TYPE мест одного типа в выдаче.
   const picked: typeof scored = [];
   const perType = new Map<string, number>();
+  for (const type of input.retainedTypes ?? []) perType.set(type, (perType.get(type) ?? 0) + 1);
   for (const s of scored) {
     if (picked.length >= count) break;
     const n = perType.get(s.place.type) ?? 0;

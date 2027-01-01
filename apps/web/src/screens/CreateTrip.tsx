@@ -2,7 +2,8 @@ import { isPast, toStartsAt, tripSchedule } from '../trip-time';
 import { useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { useShare } from '../share';
-import { haptic } from '../telegram';
+import { haptic, telegramUserId } from '../telegram';
+import { pendingInvite } from '../pending-invite';
 import { BottomBar, navigate, useSingleFlight } from '../ui';
 
 const QUICK_TIMES = ['18:00', '19:00', '20:00', '21:00', '22:00'];
@@ -60,9 +61,13 @@ export function CreateTrip() {
     setError(null);
     try {
       const trip = await api.createTrip(toStartsAt(day, time));
-      haptic.success();
-      await share(trip, 'invite'); // сразу окно выбора чата; если закрыть — приглашение можно отправить позже
+      try {
+        if (telegramUserId) pendingInvite(localStorage, telegramUserId).remember(trip.id, trip.startsAt);
+      } catch { /* Хранилище в браузере может быть недоступно. */ }
+      // Переходим сразу, даже если Telegram не вызовет callback при отмене.
       navigate({ name: 'trip', id: trip.id });
+      haptic.success();
+      await share(trip, 'invite');
     } catch (e) {
       haptic.error();
       setError(e instanceof ApiError ? e.message : 'Не получилось создать вылазку');

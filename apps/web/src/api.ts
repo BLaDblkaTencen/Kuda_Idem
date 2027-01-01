@@ -78,7 +78,8 @@ export const api = {
   dictionaries: () => request<Dictionaries>('GET', '/api/dictionaries'),
   createTrip: (startsAt: string) => request<Trip>('POST', '/api/trips', { startsAt }),
   getTrip: (id: string) => request<Trip>('GET', `/api/trips/${id}`),
-  answer: (id: string, answer: Answer) => request<Trip>('PUT', `/api/trips/${id}/answer`, answer),
+  answer: (id: string, answer: Answer, round?: number) =>
+    request<Trip>('PUT', `/api/trips/${id}/answer`, { ...answer, round }),
   suggest: (id: string, round: number) => request<Trip>('POST', `/api/trips/${id}/suggest`, { round }),
   vote: (id: string, placeId: number) => request<Trip>('POST', `/api/trips/${id}/vote`, { placeId }),
   finish: (id: string, round: number, placeId?: number) =>

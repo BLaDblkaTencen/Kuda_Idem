@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { votingSummary } from '../voting';
 import { api, ApiError } from '../api';
-import { haptic, openExternal } from '../telegram';
+import { haptic, openExternal, telegramUserId } from '../telegram';
+import { pendingInvite } from '../pending-invite';
 import { useShare } from '../share';
 import type { Trip as TripData } from '../types';
 import { Avatar, BottomBar, navigate, plural, priceLabel, Spinner, useSingleFlight, useToast } from '../ui';
@@ -58,8 +59,22 @@ function useTrip(id: string) {
   return { trip, setTrip, error, reload };
 }
 
-export function Trip({ tripId }: { tripId: string }) {
+export function Trip({ tripId, freshInvite }: { tripId: string; freshInvite: boolean }) {
   const { trip, setTrip, error, reload } = useTrip(tripId);
+  // При позднем входе по приглашению даём заполнить обычную анкету.
+  // После «Назад» повторно её не открываем.
+  useEffect(() => {
+    if (freshInvite && trip?.status === 'voting' && !trip.isOrganizer && !trip.myAnswer && !trip.myVote) {
+      navigate({ name: 'survey', id: tripId });
+    }
+  }, [freshInvite, trip, tripId]);
+  useEffect(() => {
+    if (telegramUserId && trip?.isOrganizer && trip.status !== 'collecting') {
+      try {
+        pendingInvite(localStorage, telegramUserId).clear(tripId);
+      } catch { /* Хранилище недоступно. */ }
+    }
+  }, [tripId, trip?.isOrganizer, trip?.status]);
 
   if (!trip) {
     if (error?.notFound) {
@@ -222,12 +237,18 @@ function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<T
 
   const once = useSingleFlight();
   const run = (key: string, action: () => Promise<TripData>) => once(async () => {
+    if (trip.needsSurvey && key !== 'more') {
+      navigate({ name: 'survey', id: trip.id });
+      return;
+    }
     setBusy(key);
     try {
       setTrip(await action());
       setChoosing(false);
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'tie') {
+      if (e instanceof ApiError && e.code === 'survey_required') {
+        navigate({ name: 'survey', id: trip.id });
+      } else if (e instanceof ApiError && e.code === 'tie') {
         const latest = await reload();
         if (!latest) {
           toast('Не удалось обновить голоса. Попробуйте ещё раз');
@@ -315,7 +336,7 @@ function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<T
                       void run(`vote${place.id}`, () => api.vote(trip.id, place.id));
                     }}
                   >
-                    {mine ? '✓ Ваш голос' : 'Голосую'}
+                    {trip.needsSurvey ? 'К анкете' : mine ? '✓ Ваш голос' : 'Голосую'}
                   </button>
                 )}
               </div>
@@ -334,7 +355,7 @@ function Voting({ trip, setTrip, reload }: StepProps & { reload: () => Promise<T
         !tieLeaders && (
           <BottomBar hint={voted === 0 ? 'Пока никто не проголосовал — выбор будет за вами' : undefined}>
             <button className="btn" disabled={!!busy} onClick={() => void run('finish', () => api.finish(trip.id, trip.round))}>
-              {busy === 'finish' ? 'Подводим итог…' : 'Завершить голосование'}
+              {trip.needsSurvey ? 'Заполнить анкету' : busy === 'finish' ? 'Подводим итог…' : 'Завершить голосование'}
             </button>
           </BottomBar>
         )

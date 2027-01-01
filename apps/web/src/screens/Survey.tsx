@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
 import { askWriteAccess, haptic, showBackButton } from '../telegram';
 import type { Answer, Dictionaries } from '../types';
-import { BottomBar, Chip, navigate, Spinner, useSingleFlight } from '../ui';
+import { BottomBar, Chip, navigate, Spinner, useSingleFlight, useToast } from '../ui';
 
 let dictCache: Dictionaries | null = null;
 
@@ -11,6 +11,8 @@ export function Survey({ tripId }: { tripId: string }) {
   const [answer, setAnswer] = useState<Answer>({ budget: null, moods: [], districts: [], constraints: [] });
   const [budgetChosen, setBudgetChosen] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [round, setRound] = useState<number>();
+  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,7 +26,8 @@ export function Survey({ tripId }: { tripId: string }) {
         if (cancelled) return;
         dictCache = d;
         setDict(d);
-        if (trip.status !== 'collecting') return back(); // подбор уже запущен — анкета закрыта
+        if (trip.status === 'decided' || (trip.status === 'voting' && trip.myAnswer)) return back();
+        if (trip.status === 'voting') setRound(trip.round);
         if (trip.myAnswer) {
           setAnswer(trip.myAnswer);
           setBudgetChosen(true);
@@ -44,11 +47,15 @@ export function Survey({ tripId }: { tripId: string }) {
     setBusy(true);
     setError(null);
     try {
-      await api.answer(tripId, answer);
+      await api.answer(tripId, answer, round);
       haptic.success();
       await askWriteAccess(); // чтобы бот прислал карточку с итогом
       back();
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'closed') {
+        toast(e.message);
+        return back();
+      }
       haptic.error();
       setError(e instanceof ApiError ? e.message : 'Не удалось сохранить ответ');
       setBusy(false);
@@ -62,7 +69,9 @@ export function Survey({ tripId }: { tripId: string }) {
     <>
       <header className="stack">
         <h1 className="title">Ваши пожелания</h1>
-        <p className="subtitle">3 коротких вопроса. Остальные не увидят ваши ответы — только общий подбор.</p>
+        <p className="subtitle">{round
+          ? 'Голосование уже идёт. «Мне нет 18» и «бесплатно» учтём сразу, остальные пожелания — при следующем подборе.'
+          : '3 коротких вопроса. Остальные не увидят ваши ответы — только общий подбор.'}</p>
       </header>
 
       <section>

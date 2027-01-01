@@ -30,6 +30,21 @@ const answer = (over: Partial<MatchAnswer> = {}): MatchAnswer => ({
   ...over,
 });
 
+it('после исчерпания бесплатных вариантов нулевой бюджет остаётся обязательным', () => {
+  const free = places.filter((p) => p.avgCheck === 0);
+  expect(matchPlaces({
+    places, answers: [answer({ budget: 0 }), answer({ budget: 1000 })],
+    startsAt: FRIDAY_EVENING, excludePlaceIds: free.map((p) => p.id),
+  })).toEqual([]);
+});
+
+it('пока возрастные условия не подтверждены, место недоступно для несовершеннолетних', () => {
+  const pending = { ...places[0]!, hours: null, season: 'all_year', features: ['age_unverified'] };
+  const input = { places: [pending], startsAt: FRIDAY_EVENING };
+  expect(matchPlaces({ ...input, answers: [answer({})] })).toHaveLength(1);
+  expect(matchPlaces({ ...input, answers: [answer({ constraints: ['under_18'] })] })).toEqual([]);
+});
+
 describe('isOpenAt', () => {
   const bar = byName('Бар «Демо»').hours; // 18:00–03:00
 

@@ -49,6 +49,7 @@ export interface Trip {
   organizer: Person | undefined;
   participants: Person[];
   myAnswer: Answer | null;
+  needsSurvey: boolean;
   suggestions: Array<{ place: PlaceCard; voters: Person[] }>;
   myVote: number | null;
   chosenPlace: PlaceCard | null;

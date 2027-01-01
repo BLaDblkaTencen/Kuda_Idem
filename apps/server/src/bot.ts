@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { Bot, GrammyError, InlineKeyboard, webhookCallback, type Api } from 'grammy';
+import { Bot, GrammyError, HttpError, InlineKeyboard, webhookCallback, type Api } from 'grammy';
 import type { InlineQueryResultArticle } from 'grammy/types';
 import { config } from './config.js';
 import { HELP_TEXT, PROFILE_VERSION, syncBotProfile } from './bot-profile.js';
@@ -41,6 +41,20 @@ async function readyBot(): Promise<Bot | null> {
   return bot;
 }
 
+function appLink(username: string, shortName: string, tripId: string): string {
+  const path = shortName ? `/${shortName}` : '';
+  return `https://t.me/${username}${path}?startapp${tripId ? '=' + tripId : ''}`;
+}
+
+// Telegram разрешает кнопку web_app только в личке. Для остальных чатов
+// и ссылок на конкретную вылазку используем тот же startapp, что в приглашении.
+export function launchKeyboard(privateChat: boolean, username: string, url: string, shortName: string, tripId = '') {
+  const text = tripId ? 'Открыть вылазку' : 'Собрать вылазку';
+  return privateChat && !tripId
+    ? new InlineKeyboard().webApp(text, url)
+    : new InlineKeyboard().url(text, appLink(username, shortName, tripId));
+}
+
 function registerHandlers(bot: Bot): void {
   bot.command('start', async (ctx) => {
     if (!config.WEB_APP_URL) {
@@ -49,17 +63,19 @@ function registerHandlers(bot: Bot): void {
     }
     // /start <id вылазки> — открыть сразу нужную вылазку.
     const tripId = /^[\w-]{1,32}$/.test(ctx.match) ? ctx.match : '';
-    const url = tripId ? `${config.WEB_APP_URL}#/trip/${tripId}` : config.WEB_APP_URL;
+    const keyboard = launchKeyboard(ctx.chat.type === 'private', ctx.me.username, config.WEB_APP_URL, config.MINI_APP_SHORT_NAME, tripId);
     const send = () =>
       ctx.reply(
         tripId ? 'Вас позвали на вылазку — ответьте на 3 вопроса.' : 'Соберите друзей и за пару минут выберите, куда пойти.',
-        { reply_markup: new InlineKeyboard().webApp(tripId ? 'Открыть вылазку' : 'Собрать вылазку', url) },
+        { reply_markup: keyboard },
       );
     if (ctx.chat.type === 'private' && ctx.from) await sendPrompt(ctx.api, { id: ctx.from.id, firstName: ctx.from.first_name }, send);
     else await send();
   });
   bot.command('help', async (ctx) => {
-    const keyboard = config.WEB_APP_URL ? new InlineKeyboard().webApp('Собрать вылазку', config.WEB_APP_URL) : undefined;
+    const keyboard = config.WEB_APP_URL
+      ? launchKeyboard(ctx.chat.type === 'private', ctx.me.username, config.WEB_APP_URL, config.MINI_APP_SHORT_NAME)
+      : undefined;
     const send = () => ctx.reply(HELP_TEXT, { reply_markup: keyboard });
     if (keyboard && ctx.chat.type === 'private' && ctx.from) {
       await sendPrompt(ctx.api, { id: ctx.from.id, firstName: ctx.from.first_name }, send);
@@ -120,10 +136,7 @@ async function updateMenuButton(bot: Bot): Promise<void> {
 export async function tripLink(tripId: string): Promise<string | null> {
   const bot = await readyBot().catch(() => null);
   if (!bot) return null;
-  const username = bot.botInfo.username;
-  return config.MINI_APP_SHORT_NAME
-    ? `https://t.me/${username}/${config.MINI_APP_SHORT_NAME}?startapp=${tripId}`
-    : `https://t.me/${username}?startapp=${tripId}`;
+  return appLink(bot.botInfo.username, config.MINI_APP_SHORT_NAME, tripId);
 }
 
 // ---------- режим webhook (Cloudflare) ----------
@@ -232,9 +245,28 @@ export type BotMessage = {
   buttons: Array<{ text: string; url: string } | { text: string; webApp: string }>;
 };
 
+// Повторяем только один вызов Telegram, а не всю цепочку или всю рассылку.
+// Ограничиваем ожидание, чтобы успеть в пределах фоновой задачи Worker.
+export async function retryTelegram<T>(send: () => Promise<T>): Promise<T> {
+  const deadline = Date.now() + 20_000;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await send();
+    } catch (error) {
+      const transient = error instanceof HttpError ||
+        (error instanceof GrammyError && (error.error_code === 429 || error.error_code >= 500));
+      if (!transient || attempt >= 2) throw error;
+      const wait = error instanceof GrammyError ? error.parameters.retry_after : undefined;
+      const delay = Math.max(2 ** attempt, wait ?? 0) * 1000;
+      if (Date.now() + delay > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
 /** Каждому пользователю — сообщения по порядку. Если первое не дошло, остальные ему не шлются. */
 export async function sendToUsers(userIds: number[], messages: BotMessage[]): Promise<{ sent: number; failed: number }> {
-  const bot = await readyBot().catch(() => null);
+  const bot = await retryTelegram(readyBot).catch(() => null);
   if (!bot) return { sent: 0, failed: userIds.length };
   const prepared = messages.map((m) => {
     const keyboard = new InlineKeyboard();
@@ -244,12 +276,12 @@ export async function sendToUsers(userIds: number[], messages: BotMessage[]): Pr
   const results = await Promise.allSettled(
     userIds.map(async (id) => {
       for (const m of prepared) {
-        const send = () =>
+        const send = () => retryTelegram(() =>
           bot.api.sendMessage(id, m.html, {
             parse_mode: 'HTML',
             link_preview_options: { is_disabled: true },
             reply_markup: m.keyboard,
-          });
+          }));
         if (m.prompt) await sendPrompt(bot.api, { id }, send);
         else await send();
       }

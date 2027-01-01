@@ -1,5 +1,6 @@
 import { api, ApiError } from './api';
-import { canShareMessage, haptic, shareMessage, shareTextFallback } from './telegram';
+import { canShareMessage, haptic, shareMessage, shareTextFallback, telegramUserId } from './telegram';
+import { pendingInvite } from './pending-invite';
 import type { Trip } from './types';
 import { useToast } from './ui';
 
@@ -14,6 +15,9 @@ export function useShare() {
       if (canShareMessage()) {
         const { preparedMessageId } = kind === 'invite' ? await api.shareInvite(trip.id) : await api.shareResult(trip.id);
         if (preparedMessageId && (await shareMessage(preparedMessageId))) {
+          try {
+            if (kind === 'invite' && telegramUserId) pendingInvite(localStorage, telegramUserId).clear(trip.id);
+          } catch { /* Отправка уже завершена. */ }
           haptic.success();
           return;
         }

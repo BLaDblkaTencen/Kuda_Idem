@@ -24,8 +24,8 @@ beforeAll(async () => {
     type: i % 2 ? 'cafe' : 'park',
     district: 'center',
     address: 'Центр',
-    avgCheck: 0,
-    features: i < 5 ? ['adults_only'] : [],
+    avgCheck: i < 8 ? 0 : 500,
+    features: i < 2 ? ['adults_only'] : i === 2 ? ['age_unverified'] : [],
   })));
 }, 20000);
 
@@ -51,6 +51,55 @@ async function create() {
   expect((await request(path + '/answer', answer)).status).toBe(200);
   return path;
 }
+
+it('опоздавший заполняет анкету, безопасные голоса остаются, недопустимые не побеждают', async () => {
+  const path = await create();
+  await request(path + '/answer', answer, 2);
+  const first = (await request(path + '/suggest', {})).data;
+  const restricted = first.suggestions[0].place.id;
+  const safe = first.suggestions[4].place.id;
+  expect((await request(path, undefined, 3)).data.needsSurvey).toBe(true);
+  expect((await request(path + '/vote', { placeId: restricted }, 3)).data.error).toBe('survey_required');
+  await request(path + '/vote', { placeId: restricted });
+  await request(path + '/vote', { placeId: safe }, 2);
+  const late = { ...answer, round: 1, constraints: ['under_18'] };
+  const result = await request(path + '/answer', late, 3);
+  expect(result.status).toBe(200);
+  expect(result.data.suggestions).toHaveLength(5);
+  for (const { place } of result.data.suggestions) {
+    expect(place.tags).not.toContain('18+');
+    expect(place.tags).not.toContain('возраст уточнить');
+  }
+  expect((await request(path)).data.myVote).toBeNull();
+  expect((await request(path, undefined, 2)).data.myVote).toBe(safe);
+  expect((await request(path + '/answer', { ...answer, round: 1 }, 3)).status).toBe(409);
+  expect((await request(path + '/vote', { placeId: restricted }, 3)).status).toBe(400);
+  expect((await request(path + '/finish', { round: 1 })).data.chosenPlace.id).toBe(safe);
+});
+
+it('после последней бесплатной подборки остаются текущие места и голоса', async () => {
+  const path = await create();
+  await request(path + '/answer', { ...answer, budget: 0 });
+  await request(path + '/suggest', { round: 0 });
+  const next = (await request(path + '/suggest', { round: 1 })).data;
+  expect(next.suggestions).toHaveLength(3);
+  const placeId = next.suggestions[0].place.id;
+  await request(path + '/vote', { placeId });
+  expect((await request(path + '/suggest', { round: 2 })).data.error).toBe('nothing_left');
+  expect((await request(path)).data).toMatchObject({ round: 2, myVote: placeId });
+});
+
+it('в билете учитывает и голоса без анкеты, и анкеты без голоса, без дублей', async () => {
+  const path = await create();
+  await request(path + '/answer', { ...answer, constraints: ['under_18'] }, 2);
+  const first = (await request(path + '/suggest', {})).data;
+  const placeId = first.suggestions[0].place.id;
+  for (const user of [1, 3, 4]) {
+    expect((await request(path + '/vote', { placeId }, user)).status).toBe(200);
+  }
+  const result = (await request(path + '/finish', { round: 1 })).data;
+  expect(result.participants.map((p: { id: number }) => p.id).sort()).toEqual([1, 2, 3, 4]);
+});
 
 it('одновременный ответ либо учтён в подборке, либо явно отклонён', async () => {
   const path = await create();

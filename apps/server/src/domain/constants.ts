@@ -52,6 +52,7 @@ export const FEATURES = {
   vegetarian_menu: 'есть вегетарианское меню',
   non_alcoholic_menu: 'есть безалкогольное меню',
   adults_only: 'только 18+',
+  age_unverified: 'возрастные условия не уточнены',
   hookah: 'кальян',
   board_games: 'настолки',
   karaoke: 'караоке',
@@ -68,9 +69,9 @@ export type Feature = keyof typeof FEATURES;
 export const CONSTRAINTS = {
   vegetarian: { label: 'вегетарианец', requires: 'vegetarian_menu' },
   no_alcohol: { label: 'не пью', requires: 'non_alcoholic_menu' },
-  under_18: { label: 'мне нет 18', forbids: 'adults_only', strict: true },
-  no_hookah: { label: 'без кальяна', forbids: 'hookah' },
-} as const satisfies Record<string, { label: string; requires?: Feature; forbids?: Feature; strict?: boolean }>;
+  under_18: { label: 'мне нет 18', forbids: ['adults_only', 'age_unverified'], strict: true },
+  no_hookah: { label: 'без кальяна', forbids: ['hookah'] },
+} as const satisfies Record<string, { label: string; requires?: Feature; forbids?: readonly Feature[]; strict?: boolean }>;
 export type Constraint = keyof typeof CONSTRAINTS;
 export const CONSTRAINT_KEYS = Object.keys(CONSTRAINTS) as Constraint[];
 

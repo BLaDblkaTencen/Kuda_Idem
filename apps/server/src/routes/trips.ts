@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import { and, eq, gt } from 'drizzle-orm';
+import { and, eq, gt, inArray } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { db, transaction, type Tx } from '../db/client.js';
@@ -7,6 +7,7 @@ import { places, trips, tripAnswers, tripSuggestions, users, votes, type Place, 
 import {
   BUDGET_OPTIONS,
   CONSTRAINT_KEYS,
+  CONSTRAINTS,
   DISTRICT_KEYS,
   MOOD_KEYS,
   type Constraint,
@@ -14,7 +15,7 @@ import {
   type Mood,
 } from '../domain/constants.js';
 import { formatTripDate, yandexMapsLink } from '../domain/format.js';
-import { matchPlaces } from '../matching/match.js';
+import { groupBudgetCap, matchPlaces } from '../matching/match.js';
 import { requireUser } from '../http/auth.js';
 import { fail, INVALID_JSON, readJson, type AppEnv } from '../http/types.js';
 import { track } from '../analytics.js';
@@ -31,6 +32,7 @@ const PAST_TOLERANCE_MS = 5 * 60_000;
 const createTripBody = z.object({ startsAt: z.iso.datetime({ offset: true }) });
 
 const answerBody = z.object({
+  round: z.number().int().positive().optional(),
   budget: z
     .number()
     .int()
@@ -90,9 +92,32 @@ async function voteTally(tx: Tx, tripId: string): Promise<Map<number, number>> {
 
 const person = (u: typeof users.$inferSelect) => ({ id: u.id, firstName: u.firstName, photoUrl: u.photoUrl });
 
+function ageSensitive(place: Place) {
+  return CONSTRAINTS.under_18.forbids.some((feature) => place.features.includes(feature));
+}
+
+// Действует и для уже открытых раундов, если после обновления каталога
+// у места появилась отметка о возрасте.
+function strictFilter(answers: { budget: number | null; constraints: string[] }[]) {
+  const free = answers.some((a) => a.budget === 0);
+  const minors = answers.some((a) => a.constraints.includes('under_18'));
+  return ({ place }: { place: Place }) => (!minors || !ageSensitive(place)) && (!free || place.avgCheck === 0);
+}
+
+async function votingOptions(tx: Tx, trip: Trip, userId: number) {
+  const answers = await tx.select().from(tripAnswers).where(eq(tripAnswers.tripId, trip.id));
+  const options = (await currentSuggestions(trip, tx)).filter(strictFilter(answers));
+  const needsSurvey = !answers.some((a) => a.userId === userId) && options.some(({ place }) => ageSensitive(place));
+  return { options, needsSurvey };
+}
+
+function participants<T extends { id: number }>(answered: T[], voted: T[]): T[] {
+  return [...new Map([...answered, ...voted].map((u) => [u.id, u])).values()];
+}
+
 /** Всё, что нужно экрану вылазки, одним ответом. */
 async function tripView(trip: Trip, userId: number) {
-  const [organizer, answers, suggestions, allVotes, chosen, link] = await Promise.all([
+  const [organizer, answers, current, votesInDb, chosen, link] = await Promise.all([
     db.query.users.findFirst({ where: eq(users.id, trip.organizerId) }),
     db
       .select({ answer: tripAnswers, user: users })
@@ -110,6 +135,10 @@ async function tripView(trip: Trip, userId: number) {
   ]);
 
   const mine = answers.find((a) => a.user.id === userId)?.answer;
+  const suggestions = trip.status === 'voting'
+    ? current.filter(strictFilter(answers.map((a) => a.answer)))
+    : current;
+  const allVotes = votesInDb.filter((v) => suggestions.some((s) => s.place.id === v.placeId));
   return {
     id: trip.id,
     status: trip.status,
@@ -118,7 +147,8 @@ async function tripView(trip: Trip, userId: number) {
     startsAtLabel: formatTripDate(trip.startsAt),
     isOrganizer: trip.organizerId === userId,
     organizer: organizer && person(organizer),
-    participants: answers.map((a) => person(a.user)),
+    participants: participants(answers.map((a) => person(a.user)), allVotes.map((v) => person(v.user))),
+    needsSurvey: trip.status === 'voting' && !mine && suggestions.some(({ place }) => ageSensitive(place)),
     myAnswer: mine
       ? { budget: mine.budget, moods: mine.moods, districts: mine.districts, constraints: mine.constraints }
       : null,
@@ -160,6 +190,49 @@ tripRoutes.get('/:id', async (c) => {
   return c.json(await tripView(trip, user.id));
 });
 
+async function hasAnswer(tx: Tx, tripId: string, userId: number) {
+  const rows = await tx.select({ id: tripAnswers.userId }).from(tripAnswers)
+    .where(and(eq(tripAnswers.tripId, tripId), eq(tripAnswers.userId, userId)));
+  return rows.length > 0;
+}
+
+// Опоздавший заполняет анкету один раз. Сохраняем подходящие места и голоса,
+// пересматриваем только то, что нарушает строгие условия.
+async function applyLateAnswer(tx: Tx, trip: Trip) {
+  const answers = await tx.select().from(tripAnswers).where(eq(tripAnswers.tripId, trip.id));
+  const allowed = strictFilter(answers);
+  const current = await currentSuggestions(trip, tx);
+  const rejected = current.filter((s) => !allowed(s));
+  if (!rejected.length) return;
+  const ids = rejected.map(({ place }) => place.id);
+  const kept = current.filter(allowed);
+  const shown = await tx.select({ id: tripSuggestions.placeId }).from(tripSuggestions)
+    .where(eq(tripSuggestions.tripId, trip.id));
+  const pool = await tx.select().from(places).where(eq(places.isActive, true));
+  // Если все безопасные места уже показывали раньше, лучше вернуть их,
+  // чем оставить компанию с пустым голосованием.
+  const pick = (excludePlaceIds: number[]) => matchPlaces({
+    places: pool, answers, startsAt: trip.startsAt, excludePlaceIds,
+    retainedTypes: kept.map(({ place }) => place.type),
+    count: 5 - kept.length,
+  });
+  let replacements = pick(shown.map((s) => s.id));
+  if (!kept.length && !replacements.length) {
+    replacements = pick([]);
+    if (!replacements.length) throw new Error('В каталоге нет подходящих мест для замены');
+    await tx.delete(tripSuggestions).where(and(eq(tripSuggestions.tripId, trip.id),
+      inArray(tripSuggestions.placeId, replacements.map((r) => r.placeId))));
+  }
+  await tx.delete(votes).where(and(eq(votes.tripId, trip.id), inArray(votes.placeId, ids)));
+  await tx.delete(tripSuggestions).where(and(eq(tripSuggestions.tripId, trip.id), inArray(tripSuggestions.placeId, ids)));
+  if (replacements.length) {
+    await tx.insert(tripSuggestions).values(replacements.map((r, i) => ({
+      tripId: trip.id, round: trip.round, placeId: r.placeId, rank: i + 1 + Math.max(0, ...kept.map((k) => k.suggestion.rank)),
+      explanation: r.explanation,
+    })));
+  }
+}
+
 // 3. Участник отвечает на анкету (можно менять до запуска подбора).
 tripRoutes.put('/:id/answer', async (c) => {
   const user = c.get('user');
@@ -167,10 +240,13 @@ tripRoutes.put('/:id/answer', async (c) => {
   const body = await parseBody(c, answerBody);
   if (!body) return fail(c, 400, 'bad_request', 'Проверьте ответы анкеты');
   const result = await withLockedTrip(id, async (tx, trip) => {
-    if (trip.status !== 'collecting') {
-      return { error: fail(c, 409, 'closed', 'Подбор уже запущен — теперь можно только голосовать') };
+    if (trip.status === 'decided' || (trip.status === 'voting' && await hasAnswer(tx, id, user.id))) {
+      return { error: fail(c, 409, 'closed', 'Изменить ответ уже нельзя — вернитесь к вылазке') };
     }
-    const { district, districts, ...rest } = body;
+    if (trip.status === 'voting' && body.round !== trip.round) {
+      return { error: fail(c, 409, 'closed', 'Подборка изменилась. Откройте анкету заново') };
+    }
+    const { district, districts, round, ...rest } = body;
     const values = {
       ...rest,
       districts: [...new Set(districts ?? (district ? [district] : []))],
@@ -180,6 +256,7 @@ tripRoutes.put('/:id/answer', async (c) => {
       .insert(tripAnswers)
       .values({ tripId: id, userId: user.id, ...values })
       .onConflictDoUpdate({ target: [tripAnswers.tripId, tripAnswers.userId], set: values });
+    if (trip.status === 'voting') await applyLateAnswer(tx, trip);
     return { trip, values };
   });
   if (!result) return fail(c, 404, 'not_found', 'Вылазка не найдена');
@@ -220,6 +297,9 @@ tripRoutes.post('/:id/suggest', async (c) => {
       excludePlaceIds: shown.map((s) => s.placeId),
     });
     if (results.length === 0) {
+      if (groupBudgetCap(answers) === 0) {
+        return { error: fail(c, 409, 'nothing_left', 'Других бесплатных мест нет. Выберите из текущих вариантов') };
+      }
       return { error: fail(c, 409, 'nothing_left', 'Подходящих мест больше нет — попробуйте изменить время') };
     }
 
@@ -252,9 +332,12 @@ tripRoutes.post('/:id/vote', async (c) => {
   const result = await withLockedTrip(id, async (tx, trip) => {
     if (trip.status !== 'voting') return { error: fail(c, 409, 'not_voting', 'Сейчас голосование не идёт') };
 
-    const options = await currentSuggestions(trip, tx);
+    const { options, needsSurvey } = await votingOptions(tx, trip, user.id);
     if (!options.some((o) => o.place.id === body.placeId)) {
       return { error: fail(c, 400, 'bad_place', 'Этого места нет среди вариантов') };
+    }
+    if (needsSurvey) {
+      return { error: fail(c, 409, 'survey_required', 'Сначала заполните анкету, чтобы мы учли ограничения') };
     }
     await tx
       .insert(votes)
@@ -283,7 +366,14 @@ tripRoutes.post('/:id/finish', async (c) => {
     if (body.round !== undefined && body.round !== trip.round) {
       return { error: fail(c, 409, 'round_changed', 'Подборка изменилась — проверьте новые варианты') };
     }
-    const options = (await currentSuggestions(trip, tx)).map((o) => o.place.id);
+    const { options: suggestions, needsSurvey } = await votingOptions(tx, trip, user.id);
+    if (!suggestions.length) {
+      return { error: fail(c, 409, 'nothing_left', 'Подборка устарела. Нажмите «Другие варианты»') };
+    }
+    if (needsSurvey) {
+      return { error: fail(c, 409, 'survey_required', 'Сначала заполните анкету, чтобы мы учли ограничения') };
+    }
+    const options = suggestions.map((o) => o.place.id);
     const tally = await voteTally(tx, id);
     // Считаем только голоса за текущую подборку.
     const max = Math.max(0, ...options.map((p) => tally.get(p) ?? 0));
@@ -338,15 +428,17 @@ async function sendResultCards(trip: Trip): Promise<void> {
       .from(tripAnswers)
       .innerJoin(users, eq(users.id, tripAnswers.userId))
       .where(eq(tripAnswers.tripId, trip.id)),
-    db.select({ id: votes.userId }).from(votes).where(eq(votes.tripId, trip.id)),
+    db.select({ id: users.id, firstName: users.firstName }).from(votes)
+      .innerJoin(users, eq(users.id, votes.userId)).where(eq(votes.tripId, trip.id)),
   ]);
   if (!place) return;
-  const recipients = [...new Set([trip.organizerId, ...answered.map((a) => a.id), ...voted.map((v) => v.id)])];
+  const people = participants(answered, voted);
+  const recipients = [...new Set([trip.organizerId, ...people.map((p) => p.id)])];
   const buttons: BotMessage['buttons'] = [{ text: 'Маршрут', url: yandexMapsLink(place) }];
   const site = websiteUrl(place.website);
   if (site) buttons.push({ text: 'Сайт места', url: site });
   const messages: BotMessage[] = [
-    { html: resultCardText({ place, startsAt: trip.startsAt, participants: answered.map((a) => a.firstName) }), buttons },
+    { html: resultCardText({ place, startsAt: trip.startsAt, participants: people.map((a) => a.firstName) }), buttons },
   ];
   if (config.WEB_APP_URL.startsWith('https://')) {
     messages.push({
